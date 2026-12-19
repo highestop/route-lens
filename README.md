@@ -1,29 +1,73 @@
-# RouteLens
+<p align="center">
+  <img src="Resources/AppIcon/RouteLens-1024.png" width="96" alt="RouteLens app icon">
+</p>
 
-A native macOS 14+ menu bar app and standalone CLI toolkit for inspecting local network architecture, TUN/proxy split-routing, multi-source public IP exits, and end-to-end domain network paths.
+<h1 align="center">RouteLens</h1>
 
-## Capabilities
+<p align="center">
+  <strong>See where your Mac’s traffic really goes.</strong><br>
+  Inspect local routing, TUN/proxy split exits, and end-to-end domain paths — from your menu bar or terminal.
+</p>
 
-### 1. Local Network & Public Egress (`tools/net-env` + App Tab 1)
+<p align="center">
+  <a href="#get-started"><strong>Get started</strong></a> ·
+  <a href="#standalone-cli">Standalone CLI</a> ·
+  <a href="#privacy-and-external-endpoints">Privacy</a><br>
+  macOS 14 or later · Native SwiftUI &amp; AppKit + Python CLI · Zero third-party dependencies
+</p>
 
-- **Public Egress Overview**: Concurrently queries 6 independent IPv4 sources across domestic (`IPIP.net`, `Upai`) and global (`ipinfo.io`, `ipwho.is`, `ipify IPv4`, `FreeIPAPI`) perspectives, automatically classifying split-routing vs unified egress with region and ISP/ASN details.
-- **TUN, Proxy & Route Policy**: Detects active `utun*` virtual interfaces, owning app and proxy/VPN kernel (`mihomo`, `Clash`, `sing-box`, `Surge`, `Tailscale`, `WireGuard`, etc.), public vs RFC 1918 route takeover policy, system/environment proxies, and custom `/etc/hosts` mappings.
-- **LAN & DNS**: Displays active physical interface, LAN IPv4/IPv6, CIDR, default gateway, system DNS servers, and search domains.
+> [!NOTE]
+> **No signed download yet.** Binary releases are on hold until builds are signed with an Apple Developer ID and notarized. Until then, [build the app from source](#build-from-source) or use the [standalone CLI](#standalone-cli).
 
-### 2. Domain Path Dissector (`tools/trace-domain` + App Tab 2)
+## Why RouteLens
 
-Inspects one or more domains or URLs in parallel and renders both a visual end-to-end pipeline and an 8-dimension breakdown:
+When a Mac runs a VPN, TUN proxy, split DNS, or corporate network, answering simple questions — *"Which exit IP does this site see?"*, *"Is this domain routed direct or via proxy?"*, *"Why did DNS resolve to a private IP?"* — usually means juggling `ifconfig`, `scutil`, `route`, `dig`, `curl`, and `openssl`.
 
-- Public DNS (AliDNS & Google HTTPS DoH) vs local system DNS (detects split-DNS hijacking, Fake-IP, and `/etc/hosts` overrides)
-- Local proxy / TUN capture and `DIRECT` vs `PROXY` inference
-- Intranet and external route hops
-- Egress IP, region, and ISP
-- Measured latency (`Ping`, `Connect`, `TLS`, `TTFB`) and HTTP status
-- CDN vendor, POP location, cache status, and origin server
-- TLS certificate issuer and L4 SNI passthrough vs MITM check
-- One-click copy for Markdown comparison tables and Mermaid flowcharts
+RouteLens brings those diagnostics together into one native menu bar panel and two zero-dependency CLI tools.
 
-## Standalone CLI Usage
+## What you get
+
+### 1. Local Network & Public Egress (`App Tab 1` · `net-env`)
+
+- **Multi-source public egress**: Concurrently probes 6 independent IPv4 sources across domestic (`IPIP.net`, `Upai`) and global (`ipinfo.io`, `ipwho.is`, `ipify IPv4`, `FreeIPAPI`) perspectives, automatically classifying unified vs split-routing exits with region and ISP/ASN details.
+- **TUN, proxy & route policy**: Detects active `utun*` virtual interfaces, owning apps and proxy/VPN kernels (`mihomo`, `Clash`, `sing-box`, `Surge`, `Tailscale`, `WireGuard`, etc.), public vs RFC 1918 route takeover, system/environment proxies, and custom `/etc/hosts` entries.
+- **LAN & DNS**: Surfaces active physical interface, LAN IPv4/IPv6, CIDR, default gateway, system DNS servers, and search domains.
+
+### 2. Domain Path Dissector (`App Tab 2` · `trace-domain`)
+
+Trace one or more domains or URLs in parallel and inspect an end-to-end pipeline across 8 dimensions:
+
+| Dimension | What RouteLens checks |
+| --- | --- |
+| Public DNS (DoH) | Real public resolution via AliDNS & Google HTTPS DoH (optional via `--no-doh`) |
+| Local DNS | System resolution vs public DNS — flags Fake-IP, split-DNS hijacks, and `/etc/hosts` overrides |
+| Proxy / TUN capture | Whether traffic enters a local proxy or `utun*` interface, and `DIRECT` vs `PROXY` inference |
+| Route hops | Intranet and external traceroute hops when not intercepted by TUN |
+| Public egress | Effective egress IP, location, and ISP / ASN |
+| Latency & HTTP | Measured `Ping`, `Connect`, `TLS`, `TTFB`, and HTTP status |
+| CDN & origin | CDN vendor, edge POP city, cache status, and backend origin server |
+| TLS certificate | Certificate issuer and L4 SNI passthrough vs enterprise MITM check |
+
+Export multi-domain comparisons as Markdown tables or Mermaid flowcharts in one click (or via `--markdown --mermaid`).
+
+## Get started
+
+### Build from source
+
+Requires macOS 14 or later and Swift 6 (Xcode Command Line Tools). No third-party packages are needed.
+
+```sh
+git clone https://github.com/highestop/route-lens.git
+cd route-lens
+python3 scripts/check-cases.py
+bash scripts/test.sh
+bash scripts/build-app.sh
+open 'dist/RouteLens.app'
+```
+
+`scripts/build-app.sh` bundles `tools/` into `dist/RouteLens.app/Contents/Resources/tools/` so the packaged app runs self-contained from `/Applications/RouteLens.app`. Local builds are signed ad hoc without Apple notarization.
+
+### Standalone CLI
 
 Requires macOS with system Python 3.9+. Install `net-env` and `trace-domain` into `~/.local/bin`:
 
@@ -35,25 +79,13 @@ Or run directly from the repository:
 
 ```sh
 ./tools/net-env
-./tools/net-env --markdown
+./tools/net-env --markdown --redact
 ./tools/trace-domain example.com cdn.example.com
-./tools/trace-domain example.com cdn.example.com --markdown --mermaid
+./tools/trace-domain example.com cdn.example.com --markdown --mermaid --redact
+./tools/trace-domain internal.example.test --no-doh
 ```
 
-See [tools/README.md](tools/README.md) for full CLI options and uninstall instructions.
-
-## Build from source
-
-Requires macOS 14 or later and Swift 6 (Xcode Command Line Tools). No third-party packages are required.
-
-```sh
-python3 scripts/check-cases.py
-bash scripts/test.sh
-bash scripts/build-app.sh
-open 'dist/RouteLens.app'
-```
-
-`scripts/build-app.sh` bundles `tools/` into `dist/RouteLens.app/Contents/Resources/tools/` so the packaged app runs self-contained from `/Applications/RouteLens.app`. Local builds are signed ad hoc without Apple notarization.
+See [CLI tools](tools/README.md) for all flags and uninstall instructions.
 
 ## Privacy and external endpoints
 
