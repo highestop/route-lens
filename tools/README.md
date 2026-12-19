@@ -35,6 +35,7 @@ net-env --markdown      # Markdown summary
 net-env --json          # Structured JSON output
 net-env --fast          # Probe primary domestic + global sources only
 net-env --no-egress     # Offline local-only check
+net-env --redact        # Redact local IPs, MAC, DNS, hosts, usernames, and public egress IPs
 ```
 
 ### 2. `trace-domain` — End-to-End Domain Path Dissector
@@ -56,4 +57,12 @@ trace-domain example.com api.example.com cdn.example.com
 trace-domain https://cdn.example.com/assets/app.js
 trace-domain example.com cdn.example.com --markdown --mermaid
 trace-domain example.com --json
+trace-domain internal.example.test --no-doh     # Skip external AliDNS/Google DoH queries
+trace-domain example.com --markdown --redact    # Redact local/public IPs before sharing
 ```
+
+## Privacy notes
+
+- `net-env` queries 6 public IP endpoints (unless `--no-egress` is set). Proxy passwords and PAC URL query/fragment parameters are masked automatically.
+- `trace-domain` sends target hostnames to AliDNS (`dns.alidns.com`) and Google DoH (`dns.google`) unless `--no-doh` is passed, and queries `ipinfo.io` for public IP geolocation.
+- Use `--redact` when pasting diagnostic output into bug reports, issues, or shared docs.

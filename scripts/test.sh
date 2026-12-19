@@ -14,4 +14,5 @@ fi
 if [[ -d "$macro_path" ]]; then
   testing_flags+=(-Xswiftc -plugin-path -Xswiftc "$macro_path")
 fi
+python3 -B Tests/test_tools_security.py
 swift test --build-system native "${testing_flags[@]}" "$@"

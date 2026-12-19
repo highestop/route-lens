@@ -18,34 +18,50 @@ public enum ToolRunnerError: LocalizedError, Sendable {
 }
 
 public enum ToolRunner {
-    /// Locate a bundled or repo-local CLI tool script (`net-env` / `trace-domain`).
+    /// Locate a bundled or SwiftPM-local CLI tool script (`net-env` / `trace-domain`).
     public static func resolveToolURL(named name: String, bundle: Bundle = .main) -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
 
         if let resURL = bundle.resourceURL {
-            candidates.append(resURL.appendingPathComponent("tools").appendingPathComponent(name))
+            let bundled = resURL.appendingPathComponent("tools").appendingPathComponent(name)
+            if fm.fileExists(atPath: bundled.path) {
+                return bundled
+            }
+            // When running from an .app bundle, never fall back to external working directories.
+            if bundle.bundleURL.pathExtension == "app" {
+                return nil
+            }
+            candidates.append(bundled)
         }
-        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
-        candidates.append(cwd.appendingPathComponent("tools").appendingPathComponent(name))
 
-        // Walk up from executable path (useful for `swift run` / `.build/debug/IPInfo`)
+        // Walk up from executable path for local `swift run` / `swift test` checkouts.
         if let execURL = bundle.executableURL {
             var dir = execURL.deletingLastPathComponent()
             for _ in 0..<5 {
-                candidates.append(dir.appendingPathComponent("tools").appendingPathComponent(name))
+                let packageManifest = dir.appendingPathComponent("Package.swift")
+                if fm.fileExists(atPath: packageManifest.path) {
+                    candidates.append(dir.appendingPathComponent("tools").appendingPathComponent(name))
+                    break
+                }
                 dir = dir.deletingLastPathComponent()
             }
         }
-
-        // Fallback to user Workspace location
-        let home = fm.homeDirectoryForCurrentUser
-        candidates.append(home.appendingPathComponent("Workspace/route-lens/tools").appendingPathComponent(name))
 
         for url in candidates where fm.fileExists(atPath: url.path) {
             return url
         }
         return nil
+    }
+
+    public static func buildDomainTraceArguments(targets: [String], skipTrace: Bool = false) -> [String] {
+        var args = ["--json"]
+        if skipTrace {
+            args.append("--no-trace")
+        }
+        args.append("--")
+        args.append(contentsOf: targets)
+        return args
     }
 
     public static func runLocalEnv() async throws -> LocalEnvReport {
@@ -58,10 +74,7 @@ public enum ToolRunner {
     }
 
     public static func runDomainTrace(targets: [String], skipTrace: Bool = false) async throws -> DomainTraceReport {
-        var args = targets + ["--json"]
-        if skipTrace {
-            args.append("--no-trace")
-        }
+        let args = buildDomainTraceArguments(targets: targets, skipTrace: skipTrace)
         let data = try await executeTool(named: "trace-domain", arguments: args)
         do {
             return try JSONDecoder().decode(DomainTraceReport.self, from: data)

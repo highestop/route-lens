@@ -21,9 +21,12 @@ from net_common import (
     collect_local_env,
     fingerprint_cdn_and_origin,
     inspect_tls_cert,
+    is_safe_hostname,
     lookup_ip_geo,
+    normalize_ip_address,
     query_doh,
     query_local_dns,
+    redact_local_env,
     render_table,
     route_get_ip,
     run_cmd,
@@ -32,32 +35,52 @@ from net_common import (
 
 def parse_target(raw: str) -> Dict[str, Any]:
     s = raw.strip()
+    if not s or any(ord(ch) <= 32 or ord(ch) == 127 for ch in s):
+        raise ValueError(f"Invalid target: {raw!r}")
     if "://" not in s:
+        if s.startswith("-"):
+            raise ValueError(f"Invalid target hostname: {raw!r}")
         s_url = f"https://{s}"
         explicit_scheme = False
     else:
         s_url = s
         explicit_scheme = True
     parsed = urllib.parse.urlsplit(s_url)
-    host = parsed.hostname or raw.strip()
-    scheme = parsed.scheme or "https"
-    port = parsed.port or (443 if scheme == "https" else 80)
+    scheme = (parsed.scheme or "https").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme {scheme!r}; only http and https are allowed.")
+    host = (parsed.hostname or "").strip()
+    if not is_safe_hostname(host):
+        raise ValueError(f"Invalid target hostname: {raw!r}")
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError as exc:
+        raise ValueError(f"Invalid port in target {raw!r}") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(f"Port out of range in target {raw!r}")
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
+    host_for_url = f"[{host}]" if ":" in host else host
+    port_suffix = "" if (scheme == "https" and port == 443) or (scheme == "http" and port == 80) else f":{port}"
     return {
         "input": raw,
         "host": host,
         "scheme": scheme,
         "port": port,
         "path": path,
-        "url": f"{scheme}://{host}{'' if (scheme == 'https' and port == 443) or (scheme == 'http' and port == 80) else f':{port}'}{path}",
+        "url": f"{scheme}://{host_for_url}{port_suffix}{path}",
         "explicit_scheme": explicit_scheme,
     }
 
 
 def probe_ping(ip_str: str, timeout: float = 3.5) -> Optional[float]:
-    rc, out, _ = run_cmd(["ping", "-c", "2", "-W", "1000", ip_str], timeout=timeout)
+    clean_ip = normalize_ip_address(ip_str, allow_zone=False)
+    if clean_ip is None:
+        return None
+    ping_bin = "ping6" if ":" in clean_ip else "ping"
+    cmd = [ping_bin, "-c", "2", clean_ip] if ":" in clean_ip else [ping_bin, "-c", "2", "-W", "1000", "--", clean_ip]
+    rc, out, _ = run_cmd(cmd, timeout=timeout)
     if rc == 0:
         m = re.search(r"=\s*[0-9.]+/([0-9.]+)/", out)
         if m:
@@ -68,7 +91,10 @@ def probe_ping(ip_str: str, timeout: float = 3.5) -> Optional[float]:
 def smart_traceroute(ip_str: str, max_hops: int = 12, max_consecutive_stars: int = 3) -> List[Dict[str, Any]]:
     """Run traceroute and stop early when consecutive hops are all '*', keeping runtime fast."""
     hops: List[Dict[str, Any]] = []
-    cmd = ["traceroute", "-n", "-w", "1", "-q", "2", "-m", str(max_hops), ip_str]
+    clean_ip = normalize_ip_address(ip_str, allow_zone=False)
+    if clean_ip is None or ":" in clean_ip:
+        return hops
+    cmd = ["traceroute", "-n", "-w", "1", "-q", "2", "-m", str(max_hops), "--", clean_ip]
     try:
         proc = subprocess.Popen(
             cmd,
@@ -144,6 +170,10 @@ def probe_http(url: str, timeout: float = 10.0) -> Dict[str, Any]:
     cmd = [
         "curl",
         "-sS",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=http,https",
         "-I",
         "-L",
         "--max-redirs",
@@ -152,6 +182,7 @@ def probe_http(url: str, timeout: float = 10.0) -> Dict[str, Any]:
         str(timeout),
         "-w",
         fmt,
+        "--",
         url,
     ]
     rc, out, err = run_cmd(cmd, timeout=timeout + 2)
@@ -208,21 +239,26 @@ def probe_http(url: str, timeout: float = 10.0) -> Dict[str, Any]:
     }
 
 
-def analyze_domain(raw_target: str, local_env: Dict[str, Any], do_trace: bool = True) -> Dict[str, Any]:
+def analyze_domain(raw_target: str, local_env: Dict[str, Any], do_trace: bool = True, use_doh: bool = True) -> Dict[str, Any]:
     target = parse_target(raw_target)
     host = target["host"]
 
     # Check /etc/hosts override
     hosts_matches = [h["ip"] for h in local_env["hosts_custom"] if h["host"].lower() == host.lower()]
 
-    # Run DNS (local + AliDNS DoH + Google DoH) concurrently
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        f_local = pool.submit(query_local_dns, host)
-        f_ali = pool.submit(query_doh, host, "alidns")
-        f_ggl = pool.submit(query_doh, host, "google")
-        local_dns = f_local.result()
-        doh_ali = f_ali.result()
-        doh_ggl = f_ggl.result()
+    # Run DNS (local + optional AliDNS DoH + Google DoH) concurrently
+    if use_doh:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            f_local = pool.submit(query_local_dns, host)
+            f_ali = pool.submit(query_doh, host, "alidns")
+            f_ggl = pool.submit(query_doh, host, "google")
+            local_dns = f_local.result()
+            doh_ali = f_ali.result()
+            doh_ggl = f_ggl.result()
+    else:
+        local_dns = query_local_dns(host)
+        doh_ali = {"ok": False, "provider": "alidns", "skipped": True, "cnames": [], "ips": []}
+        doh_ggl = {"ok": False, "provider": "google", "skipped": True, "cnames": [], "ips": []}
 
     # Merge public DoH findings
     public_cnames = list(dict.fromkeys((doh_ali.get("cnames") or []) + (doh_ggl.get("cnames") or [])))
@@ -282,7 +318,10 @@ def analyze_domain(raw_target: str, local_env: Dict[str, Any], do_trace: bool = 
         ip_preview = ", ".join(public_ips[:3]) + (f" 等{len(public_ips)}个" if len(public_ips) > 3 else "")
         pub_tag = geo_pub.get("asn_cn") or geo_pub.get("org") or ""
         pub_dns_parts.append(f"{ip_preview}" + (f" ({pub_tag})" if pub_tag else ""))
-    public_dns_summary = " | ".join(pub_dns_parts) if pub_dns_parts else "公网 DoH 无解析记录（可能是纯内网域名）"
+    if not use_doh:
+        public_dns_summary = "已跳过公网 DoH 查询（--no-doh）"
+    else:
+        public_dns_summary = " | ".join(pub_dns_parts) if pub_dns_parts else "公网 DoH 无解析记录（可能是纯内网域名）"
 
     # 2. Summarize Local DNS & Hijack/Split verdict
     if hosts_matches:
@@ -559,6 +598,47 @@ def check_cross_space_note(items: List[Dict[str, Any]]) -> Optional[str]:
     return None
 
 
+def redact_trace_items(items: List[Dict[str, Any]], raw_env: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Redact local LAN, DNS, gateway, and public egress IPs from trace items for sharing."""
+    replacements: List[Tuple[str, str]] = []
+    lan = raw_env.get("lan") or {}
+    for key, placeholder in (
+        ("ip", "<redacted-lan-ip>"),
+        ("gateway", "<redacted-gateway>"),
+        ("ipv6", "<redacted-lan-ipv6>"),
+    ):
+        val = lan.get(key)
+        if val:
+            replacements.append((val, placeholder))
+    for ns in (raw_env.get("dns", {}).get("primary", {}).get("nameservers") or []):
+        if ns:
+            replacements.append((ns, "<redacted-dns>"))
+    egress = raw_env.get("egress") or {}
+    for grp in ("domestic", "global"):
+        ip = (egress.get(grp) or {}).get("ip")
+        if ip:
+            replacements.append((ip, f"<redacted-{grp}-ip>"))
+    for tun in raw_env.get("tuns") or []:
+        if tun.get("owner_summary"):
+            replacements.append((tun["owner_summary"], re.sub(r"PID\s+\d+\s*/\s*\S+", "PID <redacted> / <redacted-user>", tun["owner_summary"])))
+    replacements.sort(key=lambda pair: len(pair[0]), reverse=True)
+
+    def scrub(obj: Any) -> Any:
+        if isinstance(obj, str):
+            text = obj
+            for src, dst in replacements:
+                if src and src != dst:
+                    text = text.replace(src, dst)
+            return text
+        if isinstance(obj, list):
+            return [scrub(x) for x in obj]
+        if isinstance(obj, dict):
+            return {k: scrub(v) for k, v in obj.items()}
+        return obj
+
+    return scrub(json.loads(json.dumps(items)))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="trace-domain",
@@ -570,8 +650,18 @@ def main() -> int:
     parser.add_argument("--mermaid", action="store_true", help="附带输出 Mermaid 拓扑流程图")
     parser.add_argument("--json", action="store_true", help="输出完整结构化 JSON")
     parser.add_argument("--no-trace", action="store_true", help="跳过 traceroute 跳点追踪（更快）")
+    parser.add_argument("--no-doh", action="store_true", help="跳过外部 AliDNS / Google DoH 查询（排查内网域名时不外泄主机名）")
+    parser.add_argument("--redact", action="store_true", help="脱敏输出中的本机局域网 IP、网关、DNS 与公网出口 IP（便于分享报告）")
     parser.add_argument("--no-color", action="store_true", help="关闭终端彩色输出")
     args = parser.parse_args()
+
+    # Validate all targets up front before starting network probes
+    for tgt in args.targets:
+        try:
+            parse_target(tgt)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
 
     local_env = collect_local_env(include_egress=True, fast_egress=True)
 
@@ -579,7 +669,7 @@ def main() -> int:
     results: List[Optional[Dict[str, Any]]] = [None] * len(args.targets)
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(args.targets))) as pool:
         futs = {
-            pool.submit(analyze_domain, tgt, local_env, not args.no_trace): i
+            pool.submit(analyze_domain, tgt, local_env, not args.no_trace, not args.no_doh): i
             for i, tgt in enumerate(args.targets)
         }
         for fut in concurrent.futures.as_completed(futs):
@@ -587,13 +677,16 @@ def main() -> int:
             results[idx] = fut.result()
 
     items = [r for r in results if r is not None]
+    output_env = redact_local_env(local_env) if args.redact else local_env
+    if args.redact:
+        items = redact_trace_items(items, local_env)
 
     if args.json:
         payload = {
-            "local_env": local_env,
+            "local_env": output_env,
             "domains": items,
             "markdown": render_markdown_table(items),
-            "mermaid": render_mermaid(items, local_env),
+            "mermaid": render_mermaid(items, output_env),
             "cross_space_note": check_cross_space_note(items),
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -603,7 +696,7 @@ def main() -> int:
         print(render_markdown_table(items))
         if args.mermaid:
             print("")
-            print(render_mermaid(items, local_env))
+            print(render_mermaid(items, output_env))
         note = check_cross_space_note(items)
         if note:
             print(f"\n> {note}")
@@ -617,7 +710,7 @@ def main() -> int:
 
     if args.mermaid:
         print("")
-        print(render_mermaid(items, local_env))
+        print(render_mermaid(items, output_env))
 
     note = check_cross_space_note(items)
     if note:
