@@ -1,0 +1,857 @@
+{
+  "revision": "v3.10-compact-circular-icons-2026-11-27",
+  "cases": [
+    {
+      "caseId": "EXIT-001",
+      "feature": "EXIT",
+      "mode": "automated",
+      "entry": "decodeExit",
+      "given": "The six source schemas, including Upai server/client addresses and an IP-only response",
+      "when": "Decode each source response",
+      "then": "Keep each source own IPv4 and unique location fields; Upai uses remote_addr/remote_addr_location, never the CDN addr; IPIP excludes its ISP field from location",
+      "data": {
+        "providers": [
+          {
+            "id": "ipwhois",
+            "name": "ipwho.is",
+            "url": "https://ipwho.is/",
+            "ip": "203.0.113.8",
+            "location": "Example Country · Example Region · Example City",
+            "response": {
+              "success": true,
+              "ip": "203.0.113.8",
+              "country": "Example Country",
+              "country_code": "EX",
+              "region": "Example Region",
+              "city": "Example City"
+            }
+          },
+          {
+            "id": "ipinfo",
+            "name": "ipinfo.io",
+            "url": "https://ipinfo.io/json",
+            "ip": "198.51.100.20",
+            "location": "US · Example State · Example City",
+            "response": {
+              "ip": "198.51.100.20",
+              "country": "US",
+              "region": "Example State",
+              "city": "Example City",
+              "org": "AS64500 Example Hosting"
+            }
+          },
+          {
+            "id": "freeipapi",
+            "name": "FreeIPAPI",
+            "url": "https://free.freeipapi.com/api/v1/json/",
+            "ip": "203.0.113.30",
+            "location": "Example Country · Example Region · Example City",
+            "response": {
+              "ipVersion": 4,
+              "ipAddress": "203.0.113.30",
+              "countryName": "Example Country",
+              "countryCode": "EX",
+              "regionName": "Example Region",
+              "cityName": "Example City"
+            }
+          },
+          {
+            "id": "ipip",
+            "name": "IPIP.net",
+            "url": "https://myip.ipip.net/json",
+            "ip": "203.0.113.40",
+            "location": "Example Country · Example Province · Example City",
+            "response": {
+              "ret": "ok",
+              "data": {
+                "ip": "203.0.113.40",
+                "location": [
+                  "Example Country",
+                  "Example Province",
+                  "Example City",
+                  "",
+                  "Example ISP"
+                ]
+              }
+            }
+          },
+          {
+            "id": "upai",
+            "name": "Upai",
+            "url": "https://pubstatic.b0.upaiyun.com/?_upnode",
+            "ip": "203.0.113.50",
+            "location": "Example Country · Example City",
+            "response": {
+              "addr": "198.51.100.99",
+              "remote_addr": "203.0.113.50",
+              "addr_location": {
+                "country": "Wrong Country",
+                "city": "Wrong City"
+              },
+              "remote_addr_location": {
+                "country": "Example Country",
+                "province": "Example City",
+                "city": "Example City"
+              }
+            }
+          },
+          {
+            "id": "ipify",
+            "name": "ipify IPv4",
+            "url": "https://api.ipify.org?format=json",
+            "ip": "203.0.113.60",
+            "location": "",
+            "response": {
+              "ip": "203.0.113.60"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "EXIT-002",
+      "feature": "EXIT",
+      "mode": "automated",
+      "entry": "rejectExit",
+      "given": "Malformed, API-error, invalid or IPv6-only source responses",
+      "when": "Decode the selected source",
+      "then": "Reject invalid data and distinguish an IPv6 result from a valid IPv4 result instead of fabricating or substituting another source",
+      "data": {
+        "responses": [
+          {
+            "source": "ipwhois",
+            "text": "{\"success\":false}"
+          },
+          {
+            "source": "ipinfo",
+            "text": "not-json"
+          },
+          {
+            "source": "freeipapi",
+            "text": "{\"ipVersion\":6,\"ipAddress\":\"2001:db8::8\"}"
+          },
+          {
+            "source": "ipip",
+            "text": "{\"ret\":\"error\",\"data\":{\"ip\":\"203.0.113.8\"}}"
+          },
+          {
+            "source": "upai",
+            "text": "{\"addr\":\"203.0.113.8\"}"
+          },
+          {
+            "source": "ipify",
+            "text": "{\"ip\":\"invalid\"}"
+          },
+          {
+            "source": "ipwhois",
+            "text": "{\"ip\":\"fe80::1%en0\"}"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "EXIT-003",
+      "feature": "EXIT",
+      "mode": "automated",
+      "entry": "measureSources",
+      "given": "Canonical source responses and matching optional ipify geolocation",
+      "when": "Run the production service for every source with controlled transport replies",
+      "then": "Request the exact source URL and preserve its own exit; only ipify needs a separate exact-IP location lookup. Link help contains the actual query URLs",
+      "data": {
+        "sourceCase": "EXIT-001",
+        "metadata": {
+          "success": true,
+          "ip": "203.0.113.60",
+          "country": "Example Country",
+          "country_code": "EX",
+          "region": "Example Region",
+          "city": "Example City"
+        },
+        "helpLabels": {
+          "request": "Request:",
+          "location": "Location lookup:",
+          "open": "Open request URL in browser"
+        }
+      }
+    },
+    {
+      "caseId": "EXIT-004",
+      "feature": "EXIT",
+      "mode": "automated",
+      "entry": "metadataFailure",
+      "given": "A valid ipify echo with failed, rate-limited, malformed or wrong-IP geolocation; a denied/rate-limited primary source",
+      "when": "Measure a source",
+      "then": "Optional geolocation failure retains the echoed IP and proxy observation; primary HTTP failure remains a source-specific error, with no cross-source fallback",
+      "data": {
+        "sourceCase": "EXIT-001",
+        "mismatch": {
+          "success": true,
+          "ip": "203.0.113.61",
+          "country": "Wrong Country"
+        },
+        "httpStatuses": [
+          403,
+          429
+        ],
+        "httpErrorLabels": {
+          "403": "Request failed (403)",
+          "429": "Rate limited (429)"
+        }
+      }
+    },
+    {
+      "caseId": "LAN-001",
+      "feature": "LAN",
+      "mode": "automated",
+      "entry": "localAddresses",
+      "given": "Physical/bridge/tunnel/loopback interfaces, duplicates, inactive entries, IPv4 and IPv6",
+      "when": "Build LAN rows",
+      "then": "Show active physical/bridge IPv4 and IPv6 together, IPv4 before IPv6 per interface; retain IPv6 scope IDs, global/ULA/link-local addresses and remove duplicates, loopback, unspecified, multicast, invalid, inactive and tunnel entries",
+      "data": {
+        "interfaces": [
+          {
+            "name": "en0",
+            "ip": "192.168.1.8",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "192.168.1.8",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "fe80::1%en0",
+            "active": true
+          },
+          {
+            "name": "en1",
+            "ip": "2001:db8::2",
+            "active": true
+          },
+          {
+            "name": "bridge0",
+            "ip": "192.168.64.1",
+            "active": true
+          },
+          {
+            "name": "utun2",
+            "ip": "10.0.0.2",
+            "active": true
+          },
+          {
+            "name": "lo0",
+            "ip": "127.0.0.1",
+            "active": true
+          },
+          {
+            "name": "en5",
+            "ip": "10.1.1.1",
+            "active": false
+          },
+          {
+            "name": "en0",
+            "ip": "2001:db8::8",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "fd00::8",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "fe80::1%en0",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "::",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "::1",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "ff02::1",
+            "active": true
+          },
+          {
+            "name": "en0",
+            "ip": "invalid",
+            "active": true
+          },
+          {
+            "name": "utun2",
+            "ip": "fd00::2",
+            "active": true
+          }
+        ],
+        "expected": [
+          "en0=192.168.1.8",
+          "en0=2001:db8::8",
+          "en0=fd00::8",
+          "en0=fe80::1%en0",
+          "en1=2001:db8::2",
+          "bridge0=192.168.64.1"
+        ]
+      }
+    },
+    {
+      "caseId": "LAN-002",
+      "feature": "LAN",
+      "mode": "automated",
+      "entry": "representativeAddresses",
+      "given": "Several active physical/bridge interfaces with global, unique-local and scoped link-local IPv6",
+      "when": "Choose the two LAN rows",
+      "then": "Show one IPv4 and one IPv6; prefer physical interfaces and global IPv6, then ULA, then link-local; keep scope and source interface; empty families remain unavailable Display IPv6 without its percent/interface suffix while preserving the original scoped IP for help and internal use.",
+      "data": {
+        "lanCase": "LAN-001",
+        "ipv4": "192.168.1.8",
+        "ipv6": "2001:db8::8",
+        "uniqueLocal": "fd00::8",
+        "linkLocal": "fe80::1%en0",
+        "linkLocalDisplay": "fe80::1"
+      }
+    },
+    {
+      "caseId": "PROXY-001",
+      "feature": "PROXY",
+      "mode": "automated",
+      "entry": "configuredProxies",
+      "given": "Global and interface-scoped proxy settings, enabled/disabled endpoints and PAC with sensitive URL parameters",
+      "when": "Summarize settings for active interfaces",
+      "then": "Retain enabled HTTP/HTTPS/SOCKS/PAC/WPAD; ignore inactive scopes and never display the PAC URL or credentials",
+      "data": {
+        "settings": {
+          "HTTPEnable": 1,
+          "HTTPProxy": "127.0.0.1",
+          "HTTPPort": 7890,
+          "HTTPSEnable": 1,
+          "HTTPSProxy": "127.0.0.1",
+          "HTTPSPort": 7890,
+          "SOCKSEnable": 0,
+          "SOCKSProxy": "disabled.example",
+          "ProxyAutoConfigEnable": 1,
+          "ProxyAutoConfigURLString": "https://secret.example/proxy.pac?token=private",
+          "__SCOPED__": {
+            "en0": {
+              "SOCKSEnable": 1,
+              "SOCKSProxy": "127.0.0.1",
+              "SOCKSPort": 1080,
+              "ProxyAutoDiscoveryEnable": 1
+            },
+            "en9": {
+              "HTTPEnable": 1,
+              "HTTPProxy": "inactive.example",
+              "HTTPPort": 80
+            }
+          }
+        },
+        "active": [
+          "en0"
+        ],
+        "expected": [
+          "HTTP 127.0.0.1:7890",
+          "HTTPS 127.0.0.1:7890",
+          "PAC (automatic)",
+          "SOCKS 127.0.0.1:1080",
+          "WPAD (discovery)"
+        ]
+      }
+    },
+    {
+      "caseId": "PROXY-002",
+      "feature": "EXIT PROXY",
+      "mode": "automated",
+      "entry": "requestProxyEvidence",
+      "given": "An ipify echo and location request with different proxy metrics",
+      "when": "Run the production source pipeline",
+      "then": "Retain the echo request proxy observation, including unknown, rather than the location request metric",
+      "data": {
+        "sourceCase": "EXIT-001",
+        "observations": [
+          true,
+          false,
+          null
+        ]
+      }
+    },
+    {
+      "caseId": "PROXY-003",
+      "feature": "PROXY",
+      "mode": "automated",
+      "entry": "recognizeProxyCores",
+      "given": "Kernel process names containing proxy cores and similarly named GUI clients/helpers",
+      "when": "Recognize known proxy cores",
+      "then": "Detect core names case-insensitively, deduplicate, and ignore GUI/helper/unrelated processes",
+      "data": {
+        "names": [
+          "mihomo",
+          "Mihomo",
+          "clash",
+          "sing-box",
+          "clash-verge",
+          "Google Chrome",
+          "unrelated-server"
+        ],
+        "expected": [
+          "Clash",
+          "Mihomo",
+          "sing-box"
+        ]
+      }
+    },
+    {
+      "caseId": "PROXY-004",
+      "feature": "PROXY UI",
+      "mode": "automated",
+      "entry": "proxyStatusSemantics",
+      "given": "Known core names, no cores, unavailable core reads and independently configured/unavailable system proxies",
+      "when": "Build user-visible status labels",
+      "then": "Core labels contain only joined core names or an empty string, including unavailable reads; never substitute a running prefix, system proxy state or tunnel presence. System proxy and request-metric labels remain independent and English.",
+      "data": {
+        "scenarios": [
+          {
+            "cores": [
+              "Mihomo"
+            ],
+            "proxies": [],
+            "systemStatus": "Not configured",
+            "coreLabel": "Mihomo",
+            "tunStatus": "On"
+          },
+          {
+            "cores": [],
+            "proxies": [
+              "HTTPS 127.0.0.1:7890"
+            ],
+            "systemStatus": "Configured",
+            "coreLabel": "",
+            "tunStatus": "Unknown"
+          },
+          {
+            "cores": [],
+            "proxies": [],
+            "systemStatus": "Not configured",
+            "coreLabel": "",
+            "tunStatus": "On"
+          },
+          {
+            "cores": null,
+            "proxies": null,
+            "systemStatus": "Unavailable",
+            "coreLabel": "",
+            "tunStatus": "Unknown"
+          },
+          {
+            "cores": [],
+            "proxies": [],
+            "systemStatus": "Not configured",
+            "coreLabel": "",
+            "tunStatus": "Unknown"
+          },
+          {
+            "cores": [
+              "Clash",
+              "Mihomo"
+            ],
+            "proxies": [],
+            "systemStatus": "Not configured",
+            "coreLabel": "Clash, Mihomo",
+            "tunStatus": "Unknown"
+          }
+        ],
+        "proxyLabels": [
+          {
+            "used": true,
+            "label": "Via proxy"
+          },
+          {
+            "used": false,
+            "label": "System routing"
+          },
+          {
+            "used": null,
+            "label": "Unknown"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "PROXY-005",
+      "feature": "PROXY UI",
+      "mode": "automated",
+      "entry": "tunRouteStatus",
+      "given": "Successful, failed or mixed local route-query interface replies for fixed public IPv4 destinations",
+      "when": "Classify whether the checked system routes use a TUN interface",
+      "then": "On if any checked route uses utun; Not detected only if all queries return other interfaces; Unknown if any lookup is unresolved without positive TUN evidence. Interface presence alone does not determine this state.",
+      "data": {
+        "targets": [
+          "1.1.1.1",
+          "8.8.8.8"
+        ],
+        "scenarios": [
+          {
+            "interfaces": [
+              "utun4",
+              "en0"
+            ],
+            "status": "On"
+          },
+          {
+            "interfaces": [
+              "en0",
+              "en1"
+            ],
+            "status": "Not detected"
+          },
+          {
+            "interfaces": [
+              null,
+              "en0"
+            ],
+            "status": "Unknown"
+          },
+          {
+            "interfaces": [
+              "utun4",
+              null
+            ],
+            "status": "On"
+          },
+          {
+            "interfaces": [
+              null,
+              null
+            ],
+            "status": "Unknown"
+          },
+          {
+            "interfaces": [],
+            "status": "Unknown"
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "RUN-001",
+      "feature": "RUN EXIT LAN PROXY",
+      "mode": "automated",
+      "entry": "launchAndRefresh",
+      "given": "Six controlled source requests and a local snapshot",
+      "when": "Start twice, attempt overlapping refresh, then refresh again after completion",
+      "then": "One accepted run at launch, exactly two measurements per source and two local snapshots; use the first available source in fixed source order for the menu title",
+      "data": {
+        "sourceCase": "EXIT-001",
+        "calls": 2,
+        "localIP": "192.168.1.8"
+      }
+    },
+    {
+      "caseId": "RUN-002",
+      "feature": "RUN EXIT LAN PROXY",
+      "mode": "automated",
+      "entry": "failedRefresh",
+      "given": "All six dated results, followed by a single source timeout while other exits/local addresses change",
+      "when": "Refresh and recover",
+      "then": "Retain only the failed source last success/timestamp and its error, update other rows and LAN, then clear the error on a successful retry",
+      "data": {
+        "sourceCase": "EXIT-001",
+        "failedSource": "ipwhois",
+        "oldLocalIP": "192.168.1.8",
+        "newLocalIP": "192.168.1.9",
+        "newExit": "198.51.100.80",
+        "timeoutLabel": "Timed out"
+      }
+    },
+    {
+      "caseId": "RUN-003",
+      "feature": "RUN EXIT",
+      "mode": "automated",
+      "entry": "partialSources",
+      "given": "Only one or no source initially succeeds, and the last source is delayed",
+      "when": "Run initial and subsequent refreshes",
+      "then": "Publish a fast success before the slow request finishes; keep all other failures independent, choose an available menu address, and recover all sources on refresh",
+      "data": {
+        "sourceCase": "EXIT-001",
+        "available": [
+          [
+            "ipwhois"
+          ],
+          [
+            "ipinfo"
+          ],
+          []
+        ],
+        "slowSource": "ipify"
+      }
+    },
+    {
+      "caseId": "UI-001",
+      "feature": "UI EXIT LAN RUN",
+      "mode": "manual",
+      "entry": "Actual Release app",
+      "given": "Normal Release app on the current Mac, no preview mode or network-setting changes",
+      "when": "Open/reopen and refresh the real menu; inspect English text and alignment, click each source URL to open it in the default browser, verify the panel ends after Upai, hover the local IPv6 for its full scoped form, check complete content without scrolling and use Command-R/Q",
+      "then": "URLs stay on one small line below each source and open that HTTPS URL in the browser rather than copying it. Upai is the last row, followed by the panel's bottom padding. IPv6 display omits the zone suffix, with full scoped address/interface retained in help. English, source independence, right alignment and icon actions remain. Public rows follow displayOrder, separated by five native dividers. LAN data rows have no extra inter-row space.",
+      "reason": "Real menu interaction, browser navigation, tooltips, appearance and scrolling require the logged-in graphical Mac",
+      "data": {
+        "displayOrder": [
+          "ipwhois",
+          "ipinfo",
+          "ipify",
+          "freeipapi",
+          "ipip",
+          "upai"
+        ]
+      }
+    },
+    {
+      "caseId": "UI-002",
+      "feature": "UI",
+      "mode": "automated",
+      "entry": "panelHasVisibleContent",
+      "given": "Production view in initial/completed/failed/stale states with canonical source/LAN/proxy fixtures and light/dark appearance",
+      "when": "Measure native content at zero and generous proposed heights, lay out its native subviews, then render an empty inset pixel",
+      "then": "Both light and dark appearances paint an opaque window background, keep stable width and content-fitting heights that show completed content in full (compact empty Domain Trace state), expose native NSSegmentedControl and NSSearchField, and keep two 28x28 circular Liquid Glass Refresh/Quit header controls.",
+      "data": {
+        "lanCase": "LAN-001",
+        "sourceCase": "EXIT-001",
+        "width": 560,
+        "minimumHeight": 400,
+        "maximumCompletedHeight": 900,
+        "proxyCase": "PROXY-004",
+        "states": [
+          "initial",
+          "completed",
+          "failed",
+          "stale"
+        ],
+        "appearances": [
+          "light",
+          "dark"
+        ],
+        "buttonSide": 28,
+        "iconMaxSide": 12,
+        "emptyTabMinimumHeight": 300,
+        "emptyTabMaximumHeight": 440
+      }
+    },
+    {
+      "caseId": "READONLY-001",
+      "feature": "PROXY EXIT RUN UI",
+      "mode": "manual",
+      "entry": "Runtime side-effect audit",
+      "given": "Normal Release app and unchanged current network configuration",
+      "when": "Audit runtime APIs and compare proxy/DNS/default routes/legacy-state metadata around normal launch and refresh; inspect the native URL action",
+      "then": "Refresh reads local interface addresses and issues ephemeral HTTPS GET requests. It skips local proxy and route diagnostics. No route, proxy/VPN/DNS/config/history or clipboard writes occur. URL navigation happens only on an explicit user click; local IP scope remains internal/help data.",
+      "reason": "Shared OS network state requires source review and a bounded real-run comparison"
+    },
+    {
+      "caseId": "ICON-001",
+      "feature": "UI",
+      "mode": "manual",
+      "entry": "Release bundle icon inspection",
+      "given": "The Lucide Radar icon package, one canonical radar SVG and the normal Release bundle",
+      "when": "Verify the icon package, decode its ICNS at all documented sizes, build the Release app and inspect its icon through macOS at large and small sizes",
+      "then": "The app uses a white radar mark on blue; the menu bar uses the same radar geometry as a monochrome 18-point template with 18/36 px representations. The signed bundle references the shipped Retina ICNS, template images, editable SVG/native icon resources and source license.",
+      "reason": "The package validator and native ICNS decoding support this check, but recognizable appearance and macOS presentation require visual acceptance",
+      "data": {
+        "name": "RouteLens",
+        "bundleIdentifier": "com.highestop.RouteLens",
+        "bundleIconFile": "RouteLens.icns",
+        "version": "0.4.0",
+        "build": "21",
+        "sizes": [
+          16,
+          32,
+          64,
+          128,
+          256,
+          512,
+          1024
+        ],
+        "slots": [
+          {
+            "points": 16,
+            "scale": 1,
+            "pixels": 16
+          },
+          {
+            "points": 16,
+            "scale": 2,
+            "pixels": 32
+          },
+          {
+            "points": 32,
+            "scale": 1,
+            "pixels": 32
+          },
+          {
+            "points": 32,
+            "scale": 2,
+            "pixels": 64
+          },
+          {
+            "points": 128,
+            "scale": 1,
+            "pixels": 128
+          },
+          {
+            "points": 128,
+            "scale": 2,
+            "pixels": 256
+          },
+          {
+            "points": 256,
+            "scale": 1,
+            "pixels": 256
+          },
+          {
+            "points": 256,
+            "scale": 2,
+            "pixels": 512
+          },
+          {
+            "points": 512,
+            "scale": 1,
+            "pixels": 512
+          },
+          {
+            "points": 512,
+            "scale": 2,
+            "pixels": 1024
+          }
+        ],
+        "source": "https://raw.githubusercontent.com/lucide-icons/lucide/7af21af58076e03a903bdea89b39e79f9b500d6b/icons/radar.svg",
+        "menuBar": {
+          "resource": "RouteLensStatusTemplate",
+          "pointSize": 18,
+          "scales": [
+            1,
+            2
+          ],
+          "files": [
+            "RouteLensStatusTemplate.png",
+            "RouteLensStatusTemplate@2x.png"
+          ]
+        }
+      }
+    },
+    {
+      "caseId": "INSTALL-001",
+      "feature": "UI RUN",
+      "mode": "manual",
+      "entry": "Installed Release app and Applications list",
+      "given": "The signed normal Release app, a macOS host and the installation destination; stop any previous RouteLens process before replacing a bundle",
+      "when": "Install the Release bundle at the fixture destination, register it with Launch Services, inspect it in Applications and launch that installed copy",
+      "then": "Applications contains one RouteLens entry with the radar icon; the installed bundle matches the Release version, identifier and executable; one installed RouteLens process runs as the menu-bar app",
+      "reason": "Actual system app-list presentation and installed launch require the logged-in graphical Mac; CLI bundle/signature/process checks are supporting evidence",
+      "data": {
+        "appName": "RouteLens.app",
+        "destination": "/Applications/RouteLens.app",
+        "bundleIdentifier": "com.highestop.RouteLens",
+        "executable": "Contents/MacOS/RouteLens",
+        "version": "0.4.0",
+        "build": "21"
+      }
+    },
+    {
+      "caseId": "UI-003",
+      "feature": "UI",
+      "mode": "manual",
+      "entry": "Installed native popover appearance",
+      "given": "The normal installed Release app and current macOS appearance and accessibility settings",
+      "when": "Click the RouteLens radar status item and inspect the panel over another window",
+      "then": "Keep opaque Light and Dark window backgrounds across the popover and arrow, native header typography and 28-point circular Liquid Glass Refresh/Quit controls. Fit content height cleanly and scroll only when content exceeds the visible screen.",
+      "reason": "Native border/arrow placement, contrast and dark-mode rendering require visual inspection on a graphical Mac; a component render cannot prove them",
+      "data": {
+        "width": 560,
+        "reference": "Native macOS menu bar popover hierarchy and system controls",
+        "appearances": [
+          "light",
+          "dark"
+        ],
+        "sourceCase": "UI-002"
+      }
+    },
+    {
+      "caseId": "UI-004",
+      "feature": "UI RUN",
+      "mode": "manual",
+      "entry": "Installed menubar popover toggle and animation",
+      "given": "The normal installed app with its initial network refresh completed; one network status item and no other IPInfo process",
+      "when": "Toggle repeatedly, click outside, press Escape, switch applications, reopen, then use Command-R and Command-Q; refresh while open through successful/stale data and inspect the content height",
+      "then": "Native motion honors Reduce Motion. Opening activates the app and gives the popover keyboard focus. Outside clicks, Escape and app deactivation dismiss it; toggles retain state without a second refresh. Command-R/Q work when focused. The panel follows the measured content height without cropping rows or introducing a scroll area.",
+      "reason": "Pointer timing, native animation and keyboard focus require the actual installed menu-bar app, not an isolated-data preview or property-only test",
+      "data": {
+        "toggleSequence": [
+          "open",
+          "closed",
+          "open",
+          "outside dismissal",
+          "open",
+          "Escape dismissal",
+          "open"
+        ],
+        "refreshKey": "Command-R",
+        "quitKey": "Command-Q",
+        "sourceCase": "RUN-001"
+      }
+    },
+    {
+      "caseId": "UI-005",
+      "feature": "UI RUN",
+      "mode": "manual",
+      "entry": "Installed top-right Refresh/Quit controls",
+      "given": "The installed Release app after the approved code-level panel unification",
+      "when": "Open the panel, inspect the top-right controls, click Refresh, wait for completion, and click Quit; relaunch the installed copy",
+      "then": "Refresh and Quit use matching neutral native 28x28 circular Liquid Glass controls in the single-line header. Refresh disables while in flight; labels/help, Command-R/Q, Command-F search focus, and standard Edit shortcuts work cleanly.",
+      "reason": "Actual pointer interaction, control placement, focus and app termination require the installed graphical application; native layout integration supports sizing only",
+      "data": {
+        "sourceCase": "UI-002",
+        "title": "RouteLens",
+        "controls": [
+          "Refresh",
+          "Quit RouteLens"
+        ],
+        "iconNames": [
+          "arrow.clockwise",
+          "power"
+        ],
+        "placement": "header.trailing",
+        "footer": false,
+        "buttonSide": 28
+      }
+    },
+    {
+      "caseId": "RUN-004",
+      "feature": "EXIT RUN",
+      "mode": "automated",
+      "entry": "localEnvAndSplitExitSummary",
+      "given": "Six-source responses with ISP metadata and a local net-env JSON payload",
+      "when": "Decode LocalEnvReport and populate domestic vs global public IP sources",
+      "then": "ISP/ASN fields decode cleanly, split vs unified exit summary is derived accurately, and LocalEnvReport parses TUN/DNS/hosts.",
+      "data": {
+        "domesticIP": "203.0.113.10",
+        "globalIP": "198.51.100.20"
+      }
+    },
+    {
+      "caseId": "RUN-005",
+      "feature": "RUN UI",
+      "mode": "automated",
+      "entry": "domainTraceIndependentFlow",
+      "given": "Multiple domain targets separated by spaces or commas and a trace-domain JSON payload",
+      "when": "Parse domain inputs and run traceDomains independently from Feature 1 refresh",
+      "then": "Targets deduplicate cleanly, DomainTraceReport decodes all 8 dimensions plus Markdown/Mermaid, and Feature 1 state remains untouched.",
+      "data": {
+        "rawInput": "example.com, api.example.com cdn.example.com example.com"
+      }
+    }
+  ]
+}

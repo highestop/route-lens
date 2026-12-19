@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""trace-domain: 给定一个或多个域名/URL，逐域名拆解 DNS、代理、内外网路由、出口、CDN、源站与 TLS 链路."""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+from typing import Any, Dict, List, Optional, Tuple
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from net_common import (
+    Style,
+    classify_ip,
+    collect_local_env,
+    fingerprint_cdn_and_origin,
+    inspect_tls_cert,
+    lookup_ip_geo,
+    query_doh,
+    query_local_dns,
+    render_table,
+    route_get_ip,
+    run_cmd,
+)
+
+
+def parse_target(raw: str) -> Dict[str, Any]:
+    s = raw.strip()
+    if "://" not in s:
+        s_url = f"https://{s}"
+        explicit_scheme = False
+    else:
+        s_url = s
+        explicit_scheme = True
+    parsed = urllib.parse.urlsplit(s_url)
+    host = parsed.hostname or raw.strip()
+    scheme = parsed.scheme or "https"
+    port = parsed.port or (443 if scheme == "https" else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    return {
+        "input": raw,
+        "host": host,
+        "scheme": scheme,
+        "port": port,
+        "path": path,
+        "url": f"{scheme}://{host}{'' if (scheme == 'https' and port == 443) or (scheme == 'http' and port == 80) else f':{port}'}{path}",
+        "explicit_scheme": explicit_scheme,
+    }
+
+
+def probe_ping(ip_str: str, timeout: float = 3.5) -> Optional[float]:
+    rc, out, _ = run_cmd(["ping", "-c", "2", "-W", "1000", ip_str], timeout=timeout)
+    if rc == 0:
+        m = re.search(r"=\s*[0-9.]+/([0-9.]+)/", out)
+        if m:
+            return round(float(m.group(1)), 1)
+    return None
+
+
+def smart_traceroute(ip_str: str, max_hops: int = 12, max_consecutive_stars: int = 3) -> List[Dict[str, Any]]:
+    """Run traceroute and stop early when consecutive hops are all '*', keeping runtime fast."""
+    hops: List[Dict[str, Any]] = []
+    cmd = ["traceroute", "-n", "-w", "1", "-q", "2", "-m", str(max_hops), ip_str]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except Exception:
+        return hops
+
+    stars = 0
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.strip()
+            m = re.match(r"^(\d+)\s+(.+)$", line)
+            if not m:
+                continue
+            hop_num = int(m.group(1))
+            rest = m.group(2)
+            m_ip = re.search(r"(\d+\.\d+\.\d+\.\d+)", rest)
+            if m_ip:
+                stars = 0
+                hop_ip = m_ip.group(1)
+                rtts = re.findall(r"([0-9.]+)\s+ms", rest)
+                rtt_ms = round(sum(float(x) for x in rtts) / len(rtts), 1) if rtts else None
+                cls = classify_ip(hop_ip)
+                hops.append(
+                    {
+                        "hop": hop_num,
+                        "ip": hop_ip,
+                        "rtt_ms": rtt_ms,
+                        "type": cls["type"],
+                        "is_private": cls["is_private"],
+                    }
+                )
+                if hop_ip == ip_str:
+                    break
+            else:
+                stars += 1
+                hops.append({"hop": hop_num, "ip": "*", "rtt_ms": None, "type": "timeout", "is_private": False})
+                if stars >= max_consecutive_stars:
+                    break
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.0)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    # Trim trailing star hops for readability
+    while hops and hops[-1]["ip"] == "*":
+        hops.pop()
+    return hops
+
+
+def probe_http(url: str, timeout: float = 10.0) -> Dict[str, Any]:
+    marker = "__NET_TOOLS_METRICS__"
+    fmt = (
+        f"\n{marker}"
+        "url_effective=%{url_effective}\t"
+        "remote_ip=%{remote_ip}\t"
+        "remote_port=%{remote_port}\t"
+        "local_ip=%{local_ip}\t"
+        "http_code=%{http_code}\t"
+        "dns=%{time_namelookup}\t"
+        "connect=%{time_connect}\t"
+        "tls=%{time_appconnect}\t"
+        "ttfb=%{time_starttransfer}"
+    )
+    cmd = [
+        "curl",
+        "-sS",
+        "-I",
+        "-L",
+        "--max-redirs",
+        "3",
+        "--max-time",
+        str(timeout),
+        "-w",
+        fmt,
+        url,
+    ]
+    rc, out, err = run_cmd(cmd, timeout=timeout + 2)
+    if rc != 0 and marker not in out:
+        return {"ok": False, "error": err.strip() or f"curl exit {rc}", "headers": {}, "metrics": {}}
+
+    hdr_part, _, metric_part = out.partition(marker)
+    metrics: Dict[str, str] = {}
+    for item in metric_part.strip().split("\t"):
+        if "=" in item:
+            k, v = item.split("=", 1)
+            metrics[k] = v
+
+    # Take headers from the final HTTP response block
+    blocks = [b.strip() for b in re.split(r"\r?\n\r?\n", hdr_part) if b.strip()]
+    final_block = blocks[-1] if blocks else ""
+    headers: Dict[str, str] = {}
+    status_line = ""
+    for i, line in enumerate(final_block.splitlines()):
+        if i == 0 and line.upper().startswith("HTTP/"):
+            status_line = line.strip()
+            continue
+        if ":" in line:
+            k, v = line.split(":", 1)
+            key = k.strip().lower()
+            val = v.strip()
+            if key in headers:
+                headers[key] = f"{headers[key]}; {val}"
+            else:
+                headers[key] = val
+
+    def sec_to_ms(val: str) -> Optional[int]:
+        try:
+            f = float(val)
+            return int(round(f * 1000)) if f > 0 else 0
+        except (ValueError, TypeError):
+            return None
+
+    return {
+        "ok": True,
+        "status_line": status_line,
+        "headers": headers,
+        "metrics": {
+            "url_effective": metrics.get("url_effective", url),
+            "remote_ip": metrics.get("remote_ip", ""),
+            "remote_port": metrics.get("remote_port", ""),
+            "local_ip": metrics.get("local_ip", ""),
+            "http_code": metrics.get("http_code", ""),
+            "dns_ms": sec_to_ms(metrics.get("dns", "")),
+            "connect_ms": sec_to_ms(metrics.get("connect", "")),
+            "tls_ms": sec_to_ms(metrics.get("tls", "")),
+            "ttfb_ms": sec_to_ms(metrics.get("ttfb", "")),
+        },
+    }
+
+
+def analyze_domain(raw_target: str, local_env: Dict[str, Any], do_trace: bool = True) -> Dict[str, Any]:
+    target = parse_target(raw_target)
+    host = target["host"]
+
+    # Check /etc/hosts override
+    hosts_matches = [h["ip"] for h in local_env["hosts_custom"] if h["host"].lower() == host.lower()]
+
+    # Run DNS (local + AliDNS DoH + Google DoH) concurrently
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_local = pool.submit(query_local_dns, host)
+        f_ali = pool.submit(query_doh, host, "alidns")
+        f_ggl = pool.submit(query_doh, host, "google")
+        local_dns = f_local.result()
+        doh_ali = f_ali.result()
+        doh_ggl = f_ggl.result()
+
+    # Merge public DoH findings
+    public_cnames = list(dict.fromkeys((doh_ali.get("cnames") or []) + (doh_ggl.get("cnames") or [])))
+    public_ips = list(dict.fromkeys((doh_ali.get("ips") or []) + (doh_ggl.get("ips") or [])))
+    local_ips = local_dns["effective_ips"]
+
+    # Pick primary connected IP (we'll verify with curl's remote_ip too)
+    primary_ip = local_ips[0] if local_ips else ""
+
+    # Run HTTP probe, route get, ping, TLS cert, public IP geo, and traceroute concurrently
+    route_info = route_get_ip(primary_ip) if primary_ip else {"interface": "", "gateway": ""}
+    tun_names = {t["interface"]: t for t in local_env.get("tuns", [])}
+    via_tun = route_info.get("interface", "") in tun_names
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        f_http = pool.submit(probe_http, target["url"])
+        f_ping = pool.submit(probe_ping, primary_ip) if primary_ip else None
+        f_tls = pool.submit(inspect_tls_cert, host, primary_ip, target["port"]) if (primary_ip and target["scheme"] == "https") else None
+        f_geo_local = pool.submit(lookup_ip_geo, primary_ip) if primary_ip else None
+        f_geo_pub = pool.submit(lookup_ip_geo, public_ips[0]) if public_ips else None
+        # Only run traceroute when NOT captured by TUN (TUN drops UDP traceroute probes)
+        f_trace = pool.submit(smart_traceroute, primary_ip) if (do_trace and primary_ip and not via_tun) else None
+
+        http_res = f_http.result()
+        ping_ms = f_ping.result() if f_ping else None
+        tls_res = f_tls.result() if f_tls else {"ok": False, "error": "non-HTTPS"}
+        geo_local = f_geo_local.result() if f_geo_local else {}
+        geo_pub = f_geo_pub.result() if f_geo_pub else {}
+        hops = f_trace.result() if f_trace else []
+
+    # Fallback to HTTP if HTTPS failed and scheme wasn't explicitly specified
+    if not http_res["ok"] and not target["explicit_scheme"]:
+        http_res = probe_http(f"http://{host}{target['path']}")
+
+    # Reconcile actual connected remote_ip from curl
+    curl_remote_ip = http_res.get("metrics", {}).get("remote_ip", "")
+    curl_local_ip = http_res.get("metrics", {}).get("local_ip", "")
+    connected_ip = curl_remote_ip or primary_ip
+    connected_cls = classify_ip(connected_ip) if connected_ip else {"type": "unknown", "label": "未知", "is_private": False, "is_fake_ip": False}
+
+    # If curl connected to a different IP (e.g. proxy or second A record), re-check route
+    if connected_ip and connected_ip != primary_ip:
+        route_info = route_get_ip(connected_ip)
+        via_tun = route_info.get("interface", "") in tun_names
+        geo_local = lookup_ip_geo(connected_ip)
+
+    # Enrich public traceroute hops with geo
+    for hop in hops:
+        if hop["ip"] != "*" and not hop["is_private"]:
+            hop["geo"] = lookup_ip_geo(hop["ip"]).get("summary", "")
+
+    # 1. Summarize Real Public DNS
+    pub_dns_parts: List[str] = []
+    if public_cnames:
+        pub_dns_parts.append(f"CNAME -> {' -> '.join(public_cnames)}")
+    if public_ips:
+        ip_preview = ", ".join(public_ips[:3]) + (f" 等{len(public_ips)}个" if len(public_ips) > 3 else "")
+        pub_tag = geo_pub.get("asn_cn") or geo_pub.get("org") or ""
+        pub_dns_parts.append(f"{ip_preview}" + (f" ({pub_tag})" if pub_tag else ""))
+    public_dns_summary = " | ".join(pub_dns_parts) if pub_dns_parts else "公网 DoH 无解析记录（可能是纯内网域名）"
+
+    # 2. Summarize Local DNS & Hijack/Split verdict
+    if hosts_matches:
+        dns_verdict = f"{', '.join(hosts_matches)}（本地 /etc/hosts 覆盖）"
+    elif not local_ips:
+        dns_verdict = "本机 DNS 解析失败"
+    elif connected_cls["is_fake_ip"]:
+        dns_verdict = f"{', '.join(local_ips)}（本机 TUN Fake-IP 接管）"
+    elif connected_cls["is_private"] and public_ips:
+        aa_tag = "权威劫持 aa" if local_dns["is_authoritative"] else "内网分流"
+        dns_srv = local_dns.get("dns_server") or (local_env["dns"].get("primary", {}).get("nameservers") or [""])[0]
+        dns_verdict = f"{', '.join(local_ips)}（公司/内网 DNS {dns_srv} {aa_tag}）"
+    elif connected_cls["is_private"] and not public_ips:
+        dns_verdict = f"{', '.join(local_ips)}（纯内网私有域名）"
+    else:
+        overlap = set(local_ips) & set(public_ips)
+        if overlap:
+            dns_verdict = f"{', '.join(local_ips)}（真实公网 IP，与公网 DNS 一致）"
+        else:
+            dns_verdict = f"{', '.join(local_ips)}（真实公网 IP，GeoDNS/本地就近调度）"
+
+    # 3. Proxy / TUN verdict & Egress inference
+    egress = local_env.get("egress") or {}
+    cn_egress = egress.get("domestic", {})
+    gl_egress = egress.get("global", {})
+    sys_proxy = local_env["proxy"]
+    has_explicit_proxy = any(
+        [sys_proxy.get("http_enabled"), sys_proxy.get("https_enabled"), sys_proxy.get("socks_enabled"), bool(sys_proxy.get("env_proxies"))]
+    )
+
+    cdn_info = fingerprint_cdn_and_origin(http_res.get("headers", {}), public_cnames, public_ips)
+    connect_ms = http_res.get("metrics", {}).get("connect_ms")
+    tls_ms = http_res.get("metrics", {}).get("tls_ms")
+    ttfb_ms = http_res.get("metrics", {}).get("ttfb_ms")
+
+    proxy_summary = ""
+    egress_summary = ""
+    route_hops_summary = ""
+    lan_ip = local_env["lan"].get("ip", "本机")
+    lan_gw = local_env["lan"].get("gateway", "")
+    lan_if = local_env["lan"].get("interface", "en0")
+
+    if has_explicit_proxy and connected_cls["type"] == "loopback":
+        proxy_summary = f"是（经过本地显式代理 {connected_ip}:{http_res.get('metrics', {}).get('remote_port', '')}）"
+        egress_summary = f"由代理服务决定（全局探测出口: {gl_egress.get('ip', '未知')} {gl_egress.get('location', '')}）"
+        route_hops_summary = f"{lan_ip} -> 本地代理 {connected_ip} -> 代理节点 -> 目标"
+    elif via_tun:
+        tun_obj = tun_names[route_info["interface"]]
+        tun_name = tun_obj["interface"]
+        tun_owner = tun_obj["owner_summary"].split(" | ")[0]
+        # Infer DIRECT vs PROXY inside TUN
+        target_is_cn = geo_local.get("country") == "CN"
+        low_rtt = (ping_ms is not None and ping_ms < 55) or (connect_ms is not None and connect_ms < 45)
+        if not egress.get("is_split_egress"):
+            mode = "经 TUN 统一出口"
+            eg_ip = cn_egress.get("ip") or gl_egress.get("ip") or "未知"
+            eg_loc = cn_egress.get("location") or gl_egress.get("location") or ""
+            egress_summary = f"{eg_ip}（{eg_loc}）"
+        elif target_is_cn or (low_rtt and not connected_cls["is_fake_ip"]):
+            mode = "判定 DIRECT 直连放出"
+            egress_summary = f"国内直连出口 {cn_egress.get('ip', '未知')}（{cn_egress.get('location', '未知')}）"
+        else:
+            mode = "判定 PROXY 代理转发"
+            egress_summary = f"海外代理出口 {gl_egress.get('ip', '未知')}（{gl_egress.get('location', '未知')}）"
+
+        proxy_summary = f"是（进入 {tun_name} / {tun_owner}，{mode}）"
+        dst_label = f"{connected_ip} ({geo_local.get('summary', '公网')})"
+        route_hops_summary = f"本机 {tun_name} ({curl_local_ip or tun_obj['ips'][0]}) -> 网关 {lan_gw or lan_if} -> 公网出口 -> {dst_label}"
+    else:
+        out_if = route_info.get("interface") or lan_if
+        if connected_cls["is_private"]:
+            bypass_note = f"绕过 {'/'.join(tun_names.keys())}，" if tun_names else ""
+            proxy_summary = f"否（内网段{bypass_note}直接走 {out_if} 内网）"
+            if hops:
+                hop_chain = " -> ".join(
+                    f"{h['ip']}({h['rtt_ms']}ms)" if h["rtt_ms"] is not None else h["ip"]
+                    for h in hops[:6]
+                )
+                if hops[-1]["ip"] != connected_ip:
+                    hop_chain += f" -> 内网专线 -> {connected_ip}"
+                route_hops_summary = f"{lan_ip} -> {hop_chain}"
+            else:
+                route_hops_summary = f"{lan_ip} -> {lan_gw or out_if} -> {connected_ip}"
+
+            if public_ips:
+                pop_hint = f"（落点 {cdn_info['pop']} 方向）" if cdn_info.get("pop") else ""
+                egress_summary = f"经公司内网加速代理 {connected_ip} 转出{pop_hint}"
+            else:
+                egress_summary = "纯内网访问（不出公网）"
+        else:
+            proxy_summary = f"否（物理网卡 {out_if} 直连公网）"
+            egress_summary = f"{cn_egress.get('ip', '未知')}（{cn_egress.get('location', '未知')}）"
+            if hops:
+                hop_chain = " -> ".join(h["ip"] for h in hops[:8])
+                route_hops_summary = f"{lan_ip} -> {hop_chain}"
+            else:
+                route_hops_summary = f"{lan_ip} -> {lan_gw or out_if} -> {connected_ip}"
+
+    # 4. Target / CDN / Origin summary
+    if cdn_info["has_cdn"]:
+        cdn_origin_summary = f"{cdn_info['summary']} -> 回源: {cdn_info['origin']}"
+    else:
+        loc_note = f" [{geo_local.get('summary')}]" if not connected_cls["is_private"] and geo_local.get("summary") else ""
+        cdn_origin_summary = f"{cdn_info['summary']} | 后端: {cdn_info['origin']}{loc_note}"
+
+    # 5. Latency summary
+    lat_parts: List[str] = []
+    if ping_ms is not None:
+        lat_parts.append(f"Ping {ping_ms}ms")
+    if connect_ms is not None:
+        lat_parts.append(f"Connect {connect_ms}ms")
+    if tls_ms is not None and target["scheme"] == "https":
+        lat_parts.append(f"TLS {tls_ms}ms")
+    if ttfb_ms is not None:
+        lat_parts.append(f"TTFB {ttfb_ms}ms")
+    http_code = http_res.get("metrics", {}).get("http_code", "")
+    latency_summary = " / ".join(lat_parts) + (f" (HTTP {http_code})" if http_code else "") if lat_parts else (http_res.get("error") or "探测失败")
+
+    # 6. TLS cert summary
+    if target["scheme"] != "https":
+        tls_summary = "明文 HTTP（无 TLS）"
+    elif tls_res.get("ok"):
+        subj = tls_res.get("subject", "")
+        issuer = tls_res.get("issuer", "")
+        # Extract concise CN/O from subject & issuer
+        m_scn = re.search(r"CN\s*=\s*([^,/]+)", subj)
+        m_io = re.search(r"O\s*=\s*([^,/]+)", issuer)
+        m_icn = re.search(r"CN\s*=\s*([^,/]+)", issuer)
+        short_subj = m_scn.group(1).strip() if m_scn else subj
+        short_issuer = m_io.group(1).strip() if m_io else (m_icn.group(1).strip() if m_icn else issuer)
+        if connected_cls["is_private"] and public_ips and tls_res.get("is_public_ca"):
+            tls_summary = f"{short_issuer} 签发 {short_subj}（原站证书，{connected_ip} 为 L4 SNI 透传，未解密 TLS）"
+        elif tls_res.get("is_public_ca"):
+            tls_summary = f"{short_issuer} 签发 {short_subj}（原站公信证书）"
+        else:
+            tls_summary = f"{short_issuer} 签发 {short_subj}（非主流公信 CA，疑似企业自签/MITM）"
+    else:
+        tls_summary = f"TLS 校验失败 ({tls_res.get('error', '')})"
+
+    return {
+        "target": target["input"],
+        "host": host,
+        "url": target["url"],
+        "connected_ip": connected_ip,
+        "connected_ip_type": connected_cls["type"],
+        "is_private_target": connected_cls["is_private"],
+        "public_dns": public_dns_summary,
+        "local_dns": dns_verdict,
+        "proxy_tun": proxy_summary,
+        "route_hops": route_hops_summary,
+        "egress": egress_summary,
+        "latency": latency_summary,
+        "cdn_origin": cdn_origin_summary,
+        "tls": tls_summary,
+        "raw": {
+            "local_dns": local_dns,
+            "doh_alidns": doh_ali,
+            "doh_google": doh_ggl,
+            "route": route_info,
+            "hops": hops,
+            "geo_local": geo_local,
+            "geo_public": geo_pub,
+            "http": http_res,
+            "cdn": cdn_info,
+            "tls": tls_res,
+            "ping_ms": ping_ms,
+        },
+    }
+
+
+DIMENSIONS: List[Tuple[str, str]] = [
+    ("真实公网 DNS（DoH）", "public_dns"),
+    ("本机实际 DNS 结果", "local_dns"),
+    ("是否经过本机 Proxy/TUN", "proxy_tun"),
+    ("经过的内网/公网跳点", "route_hops"),
+    ("公网出口位置与运营商", "egress"),
+    ("实测延迟与状态", "latency"),
+    ("CDN 加速与源站", "cdn_origin"),
+    ("TLS 证书与透传判断", "tls"),
+]
+
+
+def render_single_text(item: Dict[str, Any], st: Style) -> str:
+    lines: List[str] = [st.bold(st.cyan(f"=== 域名链路详细拆解: {item['target']} ===")), ""]
+    headers = ["维度", "实测结果"]
+    rows = [[label, item[key]] for label, key in DIMENSIONS]
+    lines.append(render_table(headers, rows))
+    return "\n".join(lines)
+
+
+def render_multi_text(items: List[Dict[str, Any]], st: Style, wide: bool = False) -> str:
+    if wide:
+        lines: List[str] = [st.bold(st.cyan(f"=== 逐域名详细拆解（共 {len(items)} 个目标）===")), ""]
+        headers = ["维度"] + [it["target"] for it in items]
+        rows = []
+        for label, key in DIMENSIONS:
+            rows.append([label] + [it[key] for it in items])
+        lines.append(render_table(headers, rows))
+        return "\n".join(lines)
+
+    blocks: List[str] = [st.bold(st.cyan(f"=== 逐域名详细拆解（共 {len(items)} 个目标）==="))]
+    for idx, it in enumerate(items, 1):
+        blocks.append("")
+        blocks.append(st.bold(st.green(f"[{idx}] {it['target']}")))
+        rows = [[label, it[key]] for label, key in DIMENSIONS]
+        blocks.append(render_table(["维度", "实测结果"], rows))
+    return "\n".join(blocks)
+
+
+def render_markdown_table(items: List[Dict[str, Any]]) -> str:
+    def esc(s: str) -> str:
+        return s.replace("|", "\\|").replace("\n", " ")
+
+    headers = ["维度"] + [f"`{it['target']}`" for it in items]
+    lines = [
+        "### 逐域名详细拆解",
+        "",
+        "| " + " | ".join(headers) + " |",
+        "|" + "|".join(["---"] * len(headers)) + "|",
+    ]
+    for label, key in DIMENSIONS:
+        row = [f"**{label}**"] + [esc(it[key]) for it in items]
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines)
+
+
+def render_mermaid(items: List[Dict[str, Any]], local_env: Dict[str, Any]) -> str:
+    lan_ip = local_env["lan"].get("ip", "本机")
+    dns_ns = (local_env["dns"].get("primary", {}).get("nameservers") or ["系统DNS"])[0]
+    lines = ["```mermaid", "flowchart LR"]
+    lines.append(f'    Mac["本机 ({lan_ip})"]')
+    lines.append(f'    DNS["本机 DNS ({dns_ns})"]')
+    lines.append('    Mac -->|"DNS 查询"| DNS')
+
+    mid_nodes: Dict[str, str] = {}
+    for idx, it in enumerate(items, 1):
+        host = it["host"]
+        ip = it["connected_ip"] or "unknown"
+        dst_id = f"D{idx}"
+        if "进入 utun" in it["proxy_tun"] or "进入 tun" in it["proxy_tun"]:
+            mid_label = f"{it['raw']['route'].get('interface', 'TUN')} -> {it['egress']}"
+        elif it["is_private_target"]:
+            mid_label = f"公司内网 -> 代理 {ip}"
+        else:
+            mid_label = f"直连出口 -> {it['egress']}"
+
+        if mid_label not in mid_nodes:
+            mid_id = f"M{len(mid_nodes) + 1}"
+            mid_nodes[mid_label] = mid_id
+            lines.append(f'    {mid_id}["{mid_label.replace(chr(34), chr(39))}"]')
+        else:
+            mid_id = mid_nodes[mid_label]
+
+        dst_desc = it["raw"]["cdn"].get("cdn") if it["raw"]["cdn"].get("has_cdn") else it["raw"]["cdn"].get("origin")
+        pop = it["raw"]["cdn"].get("pop")
+        if pop:
+            dst_desc = f"{dst_desc} {pop}"
+        dst_label = f"{host} ({dst_desc})"
+        lines.append(f'    {dst_id}["{dst_label.replace(chr(34), chr(39))}"]')
+        lines.append(f'    Mac -->|"{host} -> {ip}"| {mid_id} --> {dst_id}')
+
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def check_cross_space_note(items: List[Dict[str, Any]]) -> Optional[str]:
+    pub = [it["host"] for it in items if not it["is_private_target"] and it["connected_ip"]]
+    priv = [it["host"] for it in items if it["is_private_target"] and it["connected_ip"]]
+    if pub and priv:
+        return (
+            f"提示（Chrome Local Network）：本次目标中 {', '.join(pub)} 解析为公网 IP，"
+            f"而 {', '.join(priv)} 解析为内网私网 IP；若公网页面引用了后者资源，会触发 Chrome 的 Local network 访问权限提示。"
+        )
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="trace-domain",
+        description="给定一个或多个域名/URL，逐域名拆解 DNS、代理/TUN、内外网路由、出口、CDN、源站与 TLS 链路",
+    )
+    parser.add_argument("targets", nargs="+", help="要拆解的域名或 URL，例如: example.com api.example.com cdn.example.com")
+    parser.add_argument("--markdown", action="store_true", help="输出标准 Markdown 表格（方便直接粘贴到文档）")
+    parser.add_argument("--wide", action="store_true", help="多域名终端输出时使用横向对比宽表")
+    parser.add_argument("--mermaid", action="store_true", help="附带输出 Mermaid 拓扑流程图")
+    parser.add_argument("--json", action="store_true", help="输出完整结构化 JSON")
+    parser.add_argument("--no-trace", action="store_true", help="跳过 traceroute 跳点追踪（更快）")
+    parser.add_argument("--no-color", action="store_true", help="关闭终端彩色输出")
+    args = parser.parse_args()
+
+    local_env = collect_local_env(include_egress=True, fast_egress=True)
+
+    # Analyze all targets concurrently
+    results: List[Optional[Dict[str, Any]]] = [None] * len(args.targets)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(args.targets))) as pool:
+        futs = {
+            pool.submit(analyze_domain, tgt, local_env, not args.no_trace): i
+            for i, tgt in enumerate(args.targets)
+        }
+        for fut in concurrent.futures.as_completed(futs):
+            idx = futs[fut]
+            results[idx] = fut.result()
+
+    items = [r for r in results if r is not None]
+
+    if args.json:
+        payload = {
+            "local_env": local_env,
+            "domains": items,
+            "markdown": render_markdown_table(items),
+            "mermaid": render_mermaid(items, local_env),
+            "cross_space_note": check_cross_space_note(items),
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.markdown:
+        print(render_markdown_table(items))
+        if args.mermaid:
+            print("")
+            print(render_mermaid(items, local_env))
+        note = check_cross_space_note(items)
+        if note:
+            print(f"\n> {note}")
+        return 0
+
+    st = Style(enabled=sys.stdout.isatty() and not args.no_color)
+    if len(items) == 1:
+        print(render_single_text(items[0], st))
+    else:
+        print(render_multi_text(items, st, wide=args.wide))
+
+    if args.mermaid:
+        print("")
+        print(render_mermaid(items, local_env))
+
+    note = check_cross_space_note(items)
+    if note:
+        print("")
+        print(st.yellow(note))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

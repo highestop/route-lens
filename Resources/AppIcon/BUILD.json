@@ -1,0 +1,40 @@
+{
+  "name": "RouteLens",
+  "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/7af21af58076e03a903bdea89b39e79f9b500d6b/icons/radar.svg",
+  "source_sha256": "b948d2b46e2605b0c0adf35b266a1b3cb4afa47ef3247e710f05e654b2c0a1cf",
+  "specification_baseline": "2026-09-23",
+  "native_validation": {
+    "opened": "not_run",
+    "preview": "not_run",
+    "xcode_build": "not_run"
+  },
+  "static_rendering": "Vector-derived fallback, not a native Liquid Glass preview",
+  "guidance_checked": "2026-11-26",
+  "guidance_urls": [
+    "https://developer.apple.com/design/human-interface-guidelines/app-icons",
+    "https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer"
+  ],
+  "native_validation_reason": "The Release app packages the verified static ICNS generated from the vector source.",
+  "design": {
+    "background": [
+      "#387FE7",
+      "#183A8C"
+    ],
+    "dark_background": [
+      "#234D98",
+      "#101F48"
+    ],
+    "foreground": "#F3F8FF",
+    "stroke_width": 2.0,
+    "symbol_fraction": 0.64
+  },
+  "menu_bar": {
+    "source": "Source/input.svg",
+    "point_size": 18,
+    "scales": [
+      1,
+      2
+    ],
+    "template": true
+  }
+}

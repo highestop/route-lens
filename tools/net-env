@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""net-env: 一键分析本机基础网络、代理结构与多源公网出口 (macOS, Python 3.9+, 零第三方依赖)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from typing import Any, Dict, List
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from net_common import (
+    Style,
+    classify_ip,
+    collect_local_env,
+)
+
+
+def render_text(env: Dict[str, Any], st: Style) -> str:
+    lines: List[str] = []
+    lines.append(st.bold(st.cyan("=== 本机基础网络与代理结构分析 ===")))
+    lines.append("")
+
+    # 1. 局域网 IP 与网关
+    lan = env["lan"]
+    lines.append(st.bold("1. 局域网与物理网卡"))
+    if lan.get("interface"):
+        lan_ip_disp = lan.get("cidr") or lan.get("ip") or "未知"
+        ip_cls = classify_ip(lan.get("ip", ""))["label"] if lan.get("ip") else ""
+        lines.append(f"  - 物理网卡    : {st.green(lan['interface'])} ({ip_cls})")
+        lines.append(f"  - 局域网 IPv4 : {lan_ip_disp}")
+        if lan.get("ipv6"):
+            lines.append(f"  - 局域网 IPv6 : {lan['ipv6']}")
+        lines.append(f"  - 默认网关    : {lan.get('gateway') or '未检测到'}")
+        if lan.get("mac"):
+            lines.append(f"  - MAC 地址    : {lan['mac']}")
+    else:
+        lines.append("  - 未检测到默认物理网卡路由")
+    lines.append("")
+
+    # 2. 系统 DNS 与 Search Domain
+    dns_primary = env["dns"].get("primary", {})
+    dns_resolvers = env["dns"].get("resolvers", [])
+    lines.append(st.bold("2. 系统 DNS 与域名搜索"))
+    if dns_primary:
+        ns_items = []
+        for ns in dns_primary.get("nameservers", []):
+            tag = classify_ip(ns)["label"]
+            short_tag = "内网 DNS" if "私网" in tag else ("本机 DNS" if "回环" in tag else ("Fake-IP" if "Fake" in tag else "公网 DNS"))
+            ns_items.append(f"{ns} ({short_tag})")
+        lines.append(f"  - 主 DNS      : {', '.join(ns_items)}")
+        domains = dns_primary.get("search_domains", [])
+        lines.append(f"  - Search Domain: {', '.join(domains) if domains else '无'}")
+        if dns_primary.get("if_index"):
+            lines.append(f"  - 绑定接口    : {dns_primary['if_index']}")
+    else:
+        lines.append("  - 未检测到活跃 DNS 配置")
+
+    extra_resolvers = [r for r in dns_resolvers[1:] if r.get("domain")]
+    if extra_resolvers:
+        lines.append("  - 特定域名分流 DNS:")
+        for r in extra_resolvers[:6]:
+            lines.append(f"      * {r['domain']} -> {', '.join(r['nameservers'])}")
+    lines.append("")
+
+    # 3. 系统代理 / 环境变量代理 / Hosts
+    proxy = env["proxy"]
+    hosts = env["hosts_custom"]
+    lines.append(st.bold("3. 系统代理、环境变量与 /etc/hosts"))
+
+    sys_proxy_parts = []
+    if proxy.get("http_enabled"):
+        sys_proxy_parts.append(f"HTTP={proxy['http']}")
+    if proxy.get("https_enabled"):
+        sys_proxy_parts.append(f"HTTPS={proxy['https']}")
+    if proxy.get("socks_enabled"):
+        sys_proxy_parts.append(f"SOCKS={proxy['socks']}")
+    if proxy.get("pac_enabled"):
+        sys_proxy_parts.append(f"PAC={proxy['pac_url']}")
+
+    if sys_proxy_parts:
+        lines.append(f"  - 系统代理    : {st.yellow('已开启')} ({'; '.join(sys_proxy_parts)})")
+    else:
+        lines.append(f"  - 系统代理    : {st.dim('未开启 (HTTP/HTTPS/SOCKS/PAC 均为关闭)')}")
+
+    env_proxies = proxy.get("env_proxies", {})
+    if env_proxies:
+        env_str = ", ".join(f"{k}={v}" for k, v in env_proxies.items())
+        lines.append(f"  - 环境变量代理: {st.yellow(env_str)}")
+    else:
+        lines.append(f"  - 环境变量代理: {st.dim('未配置')}")
+
+    if hosts:
+        lines.append(f"  - /etc/hosts  : 发现 {len(hosts)} 条自定义映射")
+        for item in hosts[:15]:
+            lines.append(f"      * {item['ip']}  ->  {item['host']}")
+        if len(hosts) > 15:
+            lines.append(f"      ... 共 {len(hosts)} 条（使用 --json 查看全部）")
+    else:
+        lines.append(f"  - /etc/hosts  : {st.dim('无自定义映射（仅默认 localhost）')}")
+    lines.append("")
+
+    # 4. 本机 TUN 虚拟网卡、内核来源与路由接管策略
+    tuns = env["tuns"]
+    lines.append(st.bold("4. 本机 TUN 虚拟网卡、内核来源与路由接管策略"))
+    if tuns:
+        for tun in tuns:
+            fake_tag = " [Fake-IP 段]" if tun["is_fake_ip_tun"] else ""
+            lines.append(f"  - 虚拟网卡    : {st.magenta(tun['interface'])} ({', '.join(tun['ips'])}){fake_tag}")
+            lines.append(f"  - 来源与内核  : {st.cyan(tun['owner_summary'])}")
+            lines.append(f"  - 路由接管策略: {tun['policy_summary']}")
+    else:
+        lines.append(f"  - 虚拟网卡    : {st.dim('未检测到活跃 IPv4 TUN/VPN 网卡')}")
+
+    sec_apps = env.get("security_and_apps", [])
+    if sec_apps:
+        labels = []
+        for a in sec_apps:
+            k = a["kernel"]
+            if a.get("app") and "飞连" in k:
+                labels.append(f"{a['app']} (飞连)")
+            elif a.get("app"):
+                labels.append(f"{a['app']} ({k})")
+            else:
+                labels.append(k)
+        lines.append(f"  - 其他网络/安全软件: {', '.join(labels)}")
+    lines.append("")
+
+    # 5. 实测公网出口、运营商与地区（汇总 + 6 源明细）
+    egress = env.get("egress")
+    lines.append(st.bold("5. 实测本机公网出口、运营商与地区"))
+    if egress is None:
+        lines.append("  - 已跳过公网出口实测（--no-egress）")
+    else:
+        cn = egress.get("domestic", {})
+        gl = egress.get("global", {})
+        if egress.get("is_split_egress"):
+            lines.append(f"  - 出口模式    : {st.green('分流模式（国内直连 + 海外代理双出口）')}")
+        elif cn.get("ok") and gl.get("ok"):
+            lines.append(f"  - 出口模式    : {st.cyan('统一出口（国内与海外探测出口 IP 相同）')}")
+        if egress.get("has_intra_group_divergence"):
+            lines.append(f"  - 分流提示    : {st.yellow('同组内不同探测源返回了不同出口 IP，存在按域名细粒度分流')}")
+
+        if cn.get("ok"):
+            lines.append(f"  - 国内/直连出口: {st.green(cn['ip'])}  ({cn.get('location', '未知')})")
+        else:
+            lines.append(f"  - 国内/直连出口: {st.red('探测失败')} ({cn.get('error', '')})")
+
+        if gl.get("ok"):
+            lines.append(f"  - 海外/代理出口: {st.yellow(gl['ip'])}  ({gl.get('location', '未知')})")
+        else:
+            lines.append(f"  - 海外/代理出口: {st.red('探测失败')} ({gl.get('error', '')})")
+
+        sources = egress.get("sources", [])
+        if sources:
+            lines.append("  - 多源实测明细:")
+            for src in sources:
+                grp = "国内" if src["group"] == "domestic" else "海外"
+                name_pad = f"{src['name']:<10}"
+                if src["ok"]:
+                    detail = src.get("summary") or src.get("location") or ""
+                    lines.append(f"      * [{grp}] {name_pad} {src['ip']:<16} {detail}  {st.dim(src['url'])}")
+                else:
+                    lines.append(f"      * [{grp}] {name_pad} {st.red('失败'):<16} ({src.get('error', '')})  {st.dim(src['url'])}")
+
+    return "\n".join(lines)
+
+
+def render_markdown(env: Dict[str, Any]) -> str:
+    lan = env["lan"]
+    dns_primary = env["dns"].get("primary", {})
+    proxy = env["proxy"]
+    hosts = env["hosts_custom"]
+    tuns = env["tuns"]
+    egress = env.get("egress") or {}
+
+    lines: List[str] = ["### 本机基础网络与代理结构", ""]
+    v6_note = f"，IPv6 `{lan['ipv6']}`" if lan.get("ipv6") else ""
+    lines.append(
+        f"- **物理网卡（`{lan.get('interface') or '未知'}`）**：局域网 IP `{lan.get('cidr') or lan.get('ip') or '未知'}`{v6_note}，默认网关 `{lan.get('gateway') or '未知'}`。"
+    )
+    ns_list = " / ".join(f"`{x}`" for x in dns_primary.get("nameservers", [])) or "无"
+    sd_list = ", ".join(f"`{x}`" for x in dns_primary.get("search_domains", [])) or "无"
+    lines.append(f"- **系统 DNS**：{ns_list}（search domain：{sd_list}）。")
+
+    sys_p = []
+    if proxy.get("http_enabled"):
+        sys_p.append(f"HTTP `{proxy['http']}`")
+    if proxy.get("https_enabled"):
+        sys_p.append(f"HTTPS `{proxy['https']}`")
+    if proxy.get("socks_enabled"):
+        sys_p.append(f"SOCKS `{proxy['socks']}`")
+    if proxy.get("pac_enabled"):
+        sys_p.append(f"PAC `{proxy['pac_url']}`")
+    env_p = ", ".join(f"`{k}={v}`" for k, v in proxy.get("env_proxies", {}).items()) or "未配置"
+    hosts_desc = (
+        ", ".join(f"`{h['host']} -> {h['ip']}`" for h in hosts[:8]) + (f" 等共 {len(hosts)} 条" if len(hosts) > 8 else "")
+        if hosts
+        else "无自定义条目"
+    )
+    lines.append(f"- **系统代理 / 环境变量 / `/etc/hosts`**：系统代理 {', '.join(sys_p) if sys_p else '未开启'}；环境变量 {env_p}；hosts：{hosts_desc}。")
+
+    if tuns:
+        for tun in tuns:
+            lines.append(f"- **本机 TUN（`{tun['interface']}`，`{', '.join(tun['ips'])}`）**：{tun['owner_summary']}。")
+            lines.append(f"  - **路由接管策略**：{tun['policy_summary']}。")
+    else:
+        lines.append("- **本机 TUN**：未检测到活跃 IPv4 TUN 网卡。")
+
+    if egress:
+        cn = egress.get("domestic", {})
+        gl = egress.get("global", {})
+        lines.append("- **实测本机公网出口**：")
+        if cn.get("ok"):
+            lines.append(f"  - 国内/直连出口：`{cn['ip']}`（{cn.get('location', '')}）")
+        if gl.get("ok"):
+            lines.append(f"  - 海外/代理出口：`{gl['ip']}`（{gl.get('location', '')}）")
+        sources = egress.get("sources", [])
+        if sources:
+            lines.append("")
+            lines.append("| 分组 | 探测源 | 出口 IP | 地区 / 运营商 | URL |")
+            lines.append("|---|---|---|---|---|")
+            for src in sources:
+                grp = "国内" if src["group"] == "domestic" else "海外"
+                if src["ok"]:
+                    lines.append(f"| {grp} | {src['name']} | `{src['ip']}` | {src.get('summary', '')} | {src['url']} |")
+                else:
+                    lines.append(f"| {grp} | {src['name']} | 失败 | {src.get('error', '')} | {src['url']} |")
+
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="net-env",
+        description="一键分析 macOS 本机基础网络、DNS、代理、TUN 路由接管与 6 源公网出口",
+    )
+    parser.add_argument("--json", action="store_true", help="以 JSON 格式输出完整结构化结果")
+    parser.add_argument("--markdown", action="store_true", help="以 Markdown 摘要格式输出")
+    parser.add_argument("--fast", action="store_true", help="快速模式：公网出口仅探测主国内源与主海外源（IPIP.net + ipinfo.io）")
+    parser.add_argument("--no-egress", action="store_true", help="跳过公网出口 IP 探测（离线快速模式）")
+    parser.add_argument("--no-color", action="store_true", help="关闭终端彩色输出")
+    args = parser.parse_args()
+
+    env = collect_local_env(include_egress=not args.no_egress, fast_egress=args.fast)
+
+    if args.json:
+        print(json.dumps(env, ensure_ascii=False, indent=2))
+    elif args.markdown:
+        print(render_markdown(env))
+    else:
+        st = Style(enabled=sys.stdout.isatty() and not args.no_color)
+        print(render_text(env, st))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

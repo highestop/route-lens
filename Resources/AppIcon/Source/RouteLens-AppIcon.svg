@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <!-- Deep midnight navy to ocean indigo gradient -->
+    <linearGradient id="bgGrad" x1="140" y1="100" x2="884" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D1E42"/>
+      <stop offset="48%" stop-color="#14326B"/>
+      <stop offset="100%" stop-color="#1A4B8C"/>
+    </linearGradient>
+
+    <!-- Subtle top-left skylight glow -->
+    <radialGradient id="skyGlow" cx="320" cy="240" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#58B8FF" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#3B82F6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0D1E42" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle inner border gradient -->
+    <linearGradient id="borderGrad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0.14"/>
+    </linearGradient>
+
+    <!-- Upper branch gradient (white -> mint emerald) -->
+    <linearGradient id="upperBranch" x1="468" y1="512" x2="758" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#D1FAE5"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+
+    <!-- Lower branch gradient (white -> warm amber gold) -->
+    <linearGradient id="lowerBranch" x1="468" y1="512" x2="758" y2="676" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#FEF3C7"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+
+    <!-- Emerald node fill -->
+    <radialGradient id="emeraldNode" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0%" stop-color="#A7F3D0"/>
+      <stop offset="55%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </radialGradient>
+
+    <!-- Amber node fill -->
+    <radialGradient id="amberNode" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="55%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </radialGradient>
+
+    <!-- Soft drop shadow for squircle -->
+    <filter id="cardShadow" x="40" y="60" width="944" height="944" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#040B1A" flood-opacity="0.42"/>
+    </filter>
+
+    <!-- Soft elevation shadow for route glyph -->
+    <filter id="glyphShadow" x="150" y="220" width="730" height="584" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#040E24" flood-opacity="0.38"/>
+    </filter>
+
+    <!-- Subtle glow for destination nodes -->
+    <filter id="emeraldGlow" x="640" y="230" width="240" height="240" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="22" result="blur"/>
+    </filter>
+    <filter id="amberGlow" x="640" y="554" width="240" height="240" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="22" result="blur"/>
+    </filter>
+  </defs>
+
+  <!-- macOS App Icon Squircle Base (824x824 centered in 1024x1024) -->
+  <g filter="url(#cardShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bgGrad)"/>
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#skyGlow)"/>
+    <rect x="102" y="102" width="820" height="820" rx="184" stroke="url(#borderGrad)" stroke-width="4"/>
+  </g>
+
+  <!-- Subtle Lens Reticle Rings centered on the split junction -->
+  <g opacity="0.11" stroke="#FFFFFF" fill="none">
+    <circle cx="476" cy="512" r="145" stroke-width="3"/>
+    <circle cx="476" cy="512" r="245" stroke-width="2.5" stroke-dasharray="14 14"/>
+    <circle cx="476" cy="512" r="335" stroke-width="2" opacity="0.5"/>
+  </g>
+
+  <!-- Ambient node color glows -->
+  <circle cx="754" cy="350" r="64" fill="#34D399" opacity="0.28" filter="url(#emeraldGlow)"/>
+  <circle cx="754" cy="674" r="64" fill="#F59E0B" opacity="0.28" filter="url(#amberGlow)"/>
+
+  <!-- Main Split-Node Path Graphic -->
+  <g filter="url(#glyphShadow)">
+    <!-- Incoming stem: Local Mac -> Split Junction -->
+    <line x1="258" y1="512" x2="476" y2="512" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round"/>
+
+    <!-- Upper split branch: Split Junction -> Direct/Domestic Exit -->
+    <path d="M 476 512 C 584 512, 608 350, 754 350" stroke="url(#upperBranch)" stroke-width="44" stroke-linecap="round" fill="none"/>
+
+    <!-- Lower split branch: Split Junction -> Proxy/CDN Exit -->
+    <path d="M 476 512 C 584 512, 608 674, 754 674" stroke="url(#lowerBranch)" stroke-width="44" stroke-linecap="round" fill="none"/>
+
+    <!-- Origin Node (Local Machine) -->
+    <circle cx="258" cy="512" r="52" fill="#FFFFFF"/>
+    <circle cx="258" cy="512" r="22" fill="#14326B"/>
+
+    <!-- Central Split / Lens Junction Node -->
+    <circle cx="476" cy="512" r="66" fill="#153775" stroke="#FFFFFF" stroke-width="24"/>
+    <circle cx="476" cy="512" r="22" fill="#7DD3FC"/>
+
+    <!-- Upper Destination Node (Emerald: Direct / Domestic) -->
+    <circle cx="754" cy="350" r="58" fill="url(#emeraldNode)" stroke="#FFFFFF" stroke-width="14"/>
+    <circle cx="754" cy="350" r="18" fill="#FFFFFF"/>
+
+    <!-- Lower Destination Node (Amber: Proxy / Accelerated) -->
+    <circle cx="754" cy="674" r="58" fill="url(#amberNode)" stroke="#FFFFFF" stroke-width="14"/>
+    <circle cx="754" cy="674" r="18" fill="#FFFFFF"/>
+  </g>
+</svg>
