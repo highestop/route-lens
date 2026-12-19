@@ -170,7 +170,7 @@ public struct ProxyInfo: Codable, Equatable, Sendable {
             let envText = envProxies.keys.sorted().map { "\($0)=\(envProxies[$0] ?? "")" }.joined(separator: ", ")
             parts.append("Env: \(envText)")
         }
-        return parts.isEmpty ? "未开启" : parts.joined(separator: " · ")
+        return parts.isEmpty ? L10n.t("Disabled") : parts.joined(separator: " · ")
     }
 }
 

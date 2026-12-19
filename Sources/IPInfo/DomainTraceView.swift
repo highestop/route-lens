@@ -24,9 +24,9 @@ struct DomainTraceView: View {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("正在并发拆解全链路…")
+                            Text(L10n.t("Tracing full domain path…"))
                                 .font(.callout.weight(.medium))
-                            Text("DoH 公网对比 · 本机 DNS · TUN / 路由跳点 · 出口 · CDN · TLS 证书")
+                            Text(L10n.t("Public DoH · Local DNS · TUN / Hops · Egress · CDN · TLS Cert"))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -62,7 +62,7 @@ struct DomainTraceView: View {
     private var searchBarSection: some View {
         HStack(spacing: 8) {
             RouteLensSearchField(
-                placeholder: "输入域名或 URL（如 example.com cdn.example.com）",
+                placeholder: L10n.t("Enter domains or URLs (e.g. example.com cdn.example.com)"),
                 text: $model.domainQuery,
                 focusToken: model.searchFocusToken,
                 onSubmit: { model.traceDomains() }
@@ -80,8 +80,8 @@ struct DomainTraceView: View {
                 .routeLensCircleActionButton()
                 .controlSize(.regular)
                 .frame(width: 28, height: 28)
-                .help("停止拆解")
-                .accessibilityLabel("停止拆解")
+                .help(L10n.t("Stop trace"))
+                .accessibilityLabel(L10n.t("Stop trace"))
             } else {
                 Button {
                     model.traceDomains()
@@ -95,8 +95,8 @@ struct DomainTraceView: View {
                 .frame(width: 28, height: 28)
                 .keyboardShortcut(.defaultAction)
                 .disabled(DomainTraceInputParser.parse(model.domainQuery).isEmpty)
-                .help("开始拆解域名 (↩)")
-                .accessibilityLabel("开始拆解域名")
+                .help(L10n.t("Trace domain (↩)"))
+                .accessibilityLabel(L10n.t("Trace domain"))
             }
         }
     }
@@ -137,7 +137,7 @@ struct DomainTraceView: View {
                         .textSelection(.enabled)
                     if !item.connectedIP.isEmpty {
                         StatusBadge(
-                            text: item.isPrivateTarget ? "内网 \(item.connectedIP)" : "公网 \(item.connectedIP)",
+                            text: item.isPrivateTarget ? L10n.f("Private %@", item.connectedIP) : L10n.f("Public %@", item.connectedIP),
                             color: item.isPrivateTarget ? RouteLensPalette.warning : RouteLensPalette.publicNet,
                             dot: true
                         )
@@ -146,15 +146,15 @@ struct DomainTraceView: View {
                     HStack(spacing: 6) {
                         Menu {
                             Button {
-                                ClipboardHelper.copy(report.markdown, label: "已拷贝 Markdown", model: model)
+                                ClipboardHelper.copy(report.markdown, label: L10n.t("Copied Markdown"), model: model)
                             } label: {
-                                Label("拷贝 Markdown 对比表格", systemImage: "tablecells")
+                                Label(L10n.t("Copy Markdown Comparison Table"), systemImage: "tablecells")
                             }
 
                             Button {
-                                ClipboardHelper.copy(report.mermaid, label: "已拷贝 Mermaid", model: model)
+                                ClipboardHelper.copy(report.mermaid, label: L10n.t("Copied Mermaid"), model: model)
                             } label: {
-                                Label("拷贝 Mermaid 拓扑图", systemImage: "point.3.connected.trianglepath.dotted")
+                                Label(L10n.t("Copy Mermaid Flowchart"), systemImage: "point.3.connected.trianglepath.dotted")
                             }
                         } label: {
                             Image(systemName: "square.and.arrow.up")
@@ -162,20 +162,20 @@ struct DomainTraceView: View {
                                 .frame(width: 12, height: 12)
                         }
                         .routeLensInlineMenuButton()
-                        .help("导出链路报告（Markdown / Mermaid）")
-                        .accessibilityLabel("导出链路报告")
+                        .help(L10n.t("Export path report (Markdown / Mermaid)"))
+                        .accessibilityLabel(L10n.t("Export path report"))
 
                         if !item.connectedIP.isEmpty {
                             Button {
-                                ClipboardHelper.copy(item.connectedIP, label: "已拷贝 \(item.connectedIP)", model: model)
+                                ClipboardHelper.copy(item.connectedIP, label: L10n.f("Copied %@", item.connectedIP), model: model)
                             } label: {
                                 Image(systemName: "doc.on.doc")
                                     .font(.system(size: 10, weight: .medium))
                                     .frame(width: 12, height: 12)
                             }
                             .routeLensInlineActionButton()
-                            .help("拷贝连接 IP")
-                            .accessibilityLabel("拷贝连接 IP")
+                            .help(L10n.t("Copy connected IP"))
+                            .accessibilityLabel(L10n.t("Copy connected IP"))
                         }
                     }
                 }
@@ -183,30 +183,30 @@ struct DomainTraceView: View {
                 HStack(spacing: 4) {
                     pipelineStage(
                         symbol: "laptopcomputer",
-                        title: "本机",
-                        subtitle: item.isPrivateTarget ? "物理内网" : (item.proxyTUN.contains("utun") ? "TUN 接管" : "直连"),
+                        title: L10n.t("Mac"),
+                        subtitle: item.isPrivateTarget ? L10n.t("Private LAN") : (item.proxyTUN.contains("utun") ? L10n.t("TUN Capture") : L10n.t("Direct")),
                         color: .secondary
                     )
                     pipelineArrow
                     pipelineStage(
                         symbol: item.isPrivateTarget ? "exclamationmark.shield" : "globe",
-                        title: "DNS",
+                        title: L10n.t("DNS"),
                         subtitle: conciseDNSStage(item),
                         color: item.isPrivateTarget ? RouteLensPalette.warning : RouteLensPalette.publicNet
                     )
                     pipelineArrow
                     pipelineStage(
                         symbol: item.proxyTUN.contains("utun") ? "arrow.triangle.branch" : (item.isPrivateTarget ? "building.2" : "network"),
-                        title: "路由 / 出口",
+                        title: L10n.t("Route / Exit"),
                         subtitle: conciseRouteStage(item),
                         color: item.proxyTUN.contains("utun") ? RouteLensPalette.proxy : (item.isPrivateTarget ? RouteLensPalette.warning : RouteLensPalette.direct)
                     )
                     pipelineArrow
                     pipelineStage(
-                        symbol: item.cdnOrigin.contains("无明显第三方 CDN") ? "server.rack" : "cloud",
-                        title: "CDN / 源站",
+                        symbol: isDirectOrigin(item.cdnOrigin) ? "server.rack" : "cloud",
+                        title: L10n.t("CDN / Origin"),
                         subtitle: conciseCDNStage(item),
-                        color: item.cdnOrigin.contains("无明显第三方 CDN") ? RouteLensPalette.direct : RouteLensPalette.publicNet
+                        color: isDirectOrigin(item.cdnOrigin) ? RouteLensPalette.direct : RouteLensPalette.publicNet
                     )
                 }
 
@@ -261,7 +261,7 @@ struct DomainTraceView: View {
 
     private func breakdownCard(_ item: DomainTraceItem) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            HIGSectionHeader(title: "逐项链路拆解明细")
+            HIGSectionHeader(title: L10n.t("Path Breakdown"))
 
             HIGCard(padding: 12) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -300,9 +300,9 @@ struct DomainTraceView: View {
                     .accessibilityHidden(true)
 
                 VStack(spacing: 4) {
-                    Text("端到端域名链路拆解")
+                    Text(L10n.t("End-to-End Domain Path Dissector"))
                         .font(.headline)
-                    Text("输入任意域名或完整资源 URL，自动透视真实公网 DoH、本机 DNS 劫持 / 分流、TUN 与代理判定、路由跳点、出口运营商、CDN 节点及 TLS 透传状态。")
+                    Text(L10n.t("Enter any domain or URL to inspect public DoH, local DNS hijacking or split DNS, TUN/proxy capture, route hops, egress ISP, CDN POP, and TLS passthrough."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -334,24 +334,28 @@ struct DomainTraceView: View {
         return report.domains.first
     }
 
+    private func isDirectOrigin(_ cdnOrigin: String) -> Bool {
+        cdnOrigin.contains("无明显第三方 CDN") || cdnOrigin.localizedCaseInsensitiveContains("no cdn")
+    }
+
     private func conciseDNSStage(_ item: DomainTraceItem) -> String {
-        if item.localDNS.contains("劫持") { return "内网劫持" }
+        if item.localDNS.contains("劫持") || item.localDNS.localizedCaseInsensitiveContains("hijack") { return L10n.t("Split Hijack") }
         if item.localDNS.contains("Fake-IP") { return "Fake-IP" }
-        if item.localDNS.contains("hosts") { return "Hosts 覆盖" }
-        if item.isPrivateTarget { return "内网私有" }
-        return "公网一致"
+        if item.localDNS.contains("hosts") { return L10n.t("Hosts Override") }
+        if item.isPrivateTarget { return L10n.t("Private DNS") }
+        return L10n.t("Matches Public")
     }
 
     private func conciseRouteStage(_ item: DomainTraceItem) -> String {
-        if item.proxyTUN.contains("DIRECT") { return "TUN 直连" }
-        if item.proxyTUN.contains("PROXY") { return "TUN 代理" }
-        if item.isPrivateTarget { return "内网加速代理" }
-        return "物理直连"
+        if item.proxyTUN.contains("DIRECT") { return L10n.t("TUN Direct") }
+        if item.proxyTUN.contains("PROXY") { return L10n.t("TUN Proxy") }
+        if item.isPrivateTarget { return L10n.t("Corp Proxy") }
+        return L10n.t("Direct WAN")
     }
 
     private func conciseCDNStage(_ item: DomainTraceItem) -> String {
         let first = item.cdnOrigin.components(separatedBy: "|").first?.trimmingCharacters(in: .whitespaces) ?? ""
-        if first.contains("无明显第三方 CDN") { return "直连源站" }
-        return first.isEmpty ? "源站" : first
+        if isDirectOrigin(first) { return L10n.t("Direct Origin") }
+        return first.isEmpty ? L10n.t("Origin") : first
     }
 }

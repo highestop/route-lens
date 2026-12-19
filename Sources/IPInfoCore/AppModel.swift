@@ -7,8 +7,8 @@ public enum AppTab: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .localEnv: return "本机网络"
-        case .domainTrace: return "域名拆解"
+        case .localEnv: return L10n.t("Local Network")
+        case .domainTrace: return L10n.t("Domain Trace")
         }
     }
 
@@ -119,13 +119,13 @@ public final class AppModel: ObservableObject {
         let modeLabel: String
         if let d = domPrimary, let g = glbPrimary {
             isSplit = d.ip != g.ip
-            modeLabel = isSplit ? "双出口分流" : "统一出口"
+            modeLabel = isSplit ? L10n.t("Split Egress") : L10n.t("Unified Egress")
         } else if domPrimary != nil {
             isSplit = false
-            modeLabel = "已获取国内出口"
+            modeLabel = L10n.t("Direct Exit Ready")
         } else {
             isSplit = false
-            modeLabel = "已获取海外出口"
+            modeLabel = L10n.t("Global Exit Ready")
         }
 
         return ExitSummary(
@@ -201,7 +201,7 @@ public final class AppModel: ObservableObject {
         }
         let targets = DomainTraceInputParser.parse(query)
         guard !targets.isEmpty else {
-            traceError = "请输入至少一个域名或 URL，例如：example.com cdn.example.com"
+            traceError = L10n.t("Enter at least one domain or URL, e.g. example.com cdn.example.com")
             return
         }
 

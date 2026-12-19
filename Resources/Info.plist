@@ -7,7 +7,7 @@
 <key>CFBundleDisplayName</key><string>RouteLens</string>
 <key>CFBundleIconFile</key><string>RouteLens.icns</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleLocalizations</key><array><string>en</string><string>zh_CN</string></array>
+<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.4.0</string>
 <key>CFBundleVersion</key><string>21</string>

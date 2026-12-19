@@ -1,3 +1,9 @@
+Copyright (c) 2026 highestop. Original icon composition released under the MIT License (see repository LICENSE).
+
+The RouteLens icon adapts Lucide's radar icon. The full applicable upstream notices are retained below.
+
+---
+
 ISC License
 
 Copyright (c) 2026 Lucide Icons and Contributors

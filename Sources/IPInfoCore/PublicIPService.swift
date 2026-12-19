@@ -6,15 +6,15 @@ public enum PublicIPGroup: String, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .domestic: return "国内直连视角"
-        case .global: return "海外 / 代理视角"
+        case .domestic: return L10n.t("Direct View")
+        case .global: return L10n.t("Global / Proxy View")
         }
     }
 
     public var shortTag: String {
         switch self {
-        case .domestic: return "国内"
-        case .global: return "海外"
+        case .domestic: return L10n.t("Direct")
+        case .global: return L10n.t("Global")
         }
     }
 }
