@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .target(name: "IPInfoCore"),
         .executableTarget(name: "IPInfo", dependencies: ["IPInfoCore"]),
-        .testTarget(name: "IPInfoCoreTests", dependencies: ["IPInfoCore", "IPInfo"], path: "Tests", exclude: ["Fixtures"])
+        .testTarget(name: "IPInfoCoreTests", dependencies: ["IPInfoCore", "IPInfo"], path: "Tests", exclude: ["Fixtures", "test_tools_security.py"])
     ],
     swiftLanguageModes: [.v5]
 )

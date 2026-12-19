@@ -117,10 +117,23 @@ def run_cmd(args: List[str], timeout: float = 8.0, stdin_text: Optional[str] = N
 
 
 def http_get_text(url: str, timeout: float = 6.0, no_proxy: bool = False) -> Tuple[Optional[str], Optional[str]]:
-    cmd = ["curl", "-sS", "--max-time", str(timeout), "-H", "Accept: application/json", "-H", "User-Agent: RouteLens/0.4 (macOS)"]
+    cmd = [
+        "curl",
+        "-sS",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=http,https",
+        "--max-time",
+        str(timeout),
+        "-H",
+        "Accept: application/json",
+        "-H",
+        "User-Agent: RouteLens/0.4 (macOS)",
+    ]
     if no_proxy:
         cmd.extend(["--noproxy", "*"])
-    cmd.append(url)
+    cmd.extend(["--", url])
     rc, out, err = run_cmd(cmd, timeout=timeout + 2)
     if rc != 0:
         return None, err.strip() or f"curl exit {rc}"
@@ -270,12 +283,45 @@ TUN_KERNEL_PATTERNS: List[Tuple[str, str, str]] = [
 # IP classification & geolocation
 # ---------------------------------------------------------------------------
 
-def classify_ip(ip_str: str) -> Dict[str, Any]:
-    clean = ip_str.split("%", 1)[0]
+def normalize_ip_address(ip_str: str, allow_zone: bool = True) -> Optional[str]:
+    """Validate and return a canonical IP string without any zone suffix."""
+    raw = (ip_str or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return None
+    if "%" in raw:
+        if not allow_zone:
+            return None
+        addr_part, zone = raw.split("%", 1)
+        if not zone or not re.fullmatch(r"[A-Za-z0-9._-]+", zone):
+            return None
+    else:
+        addr_part = raw
     try:
-        ip = ipaddress.ip_address(clean)
+        ip = ipaddress.ip_address(addr_part)
     except ValueError:
+        return None
+    if "%" in raw and not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    return str(ip)
+
+
+def is_safe_hostname(host: str) -> bool:
+    """Reject leading dashes, whitespace, and control characters before passing host to subprocesses."""
+    if not host or len(host) > 255 or host.startswith("-"):
+        return False
+    if any(ord(ch) <= 32 or ord(ch) == 127 for ch in host):
+        return False
+    # Allow IPv4, IPv6, and standard DNS hostnames (including punycode/underscores).
+    if normalize_ip_address(host, allow_zone=False) is not None:
+        return True
+    return re.fullmatch(r"[A-Za-z0-9._-]+", host) is not None
+
+
+def classify_ip(ip_str: str) -> Dict[str, Any]:
+    clean = normalize_ip_address(ip_str, allow_zone=True)
+    if clean is None:
         return {"type": "invalid", "label": "无效 IP", "is_private": False, "is_fake_ip": False}
+    ip = ipaddress.ip_address(clean)
 
     if ip.is_loopback:
         return {"type": "loopback", "label": "本机回环 (Loopback)", "is_private": True, "is_fake_ip": False}
@@ -318,16 +364,21 @@ _IP_GEO_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 def lookup_ip_geo(ip_str: str, timeout: float = 5.0) -> Dict[str, Any]:
-    if ip_str in _IP_GEO_CACHE:
-        return _IP_GEO_CACHE[ip_str]
+    clean_ip = normalize_ip_address(ip_str, allow_zone=False)
+    if clean_ip is None:
+        cls = classify_ip(ip_str)
+        return {"ip": ip_str, "type": cls["type"], "label": cls["label"], "summary": cls["label"]}
 
-    cls = classify_ip(ip_str)
+    if clean_ip in _IP_GEO_CACHE:
+        return _IP_GEO_CACHE[clean_ip]
+
+    cls = classify_ip(clean_ip)
     if cls["type"] != "public":
-        res = {"ip": ip_str, "type": cls["type"], "label": cls["label"], "summary": cls["label"]}
-        _IP_GEO_CACHE[ip_str] = res
+        res = {"ip": clean_ip, "type": cls["type"], "label": cls["label"], "summary": cls["label"]}
+        _IP_GEO_CACHE[clean_ip] = res
         return res
 
-    raw, err = http_get_text(f"https://ipinfo.io/{ip_str}/json", timeout=timeout)
+    raw, err = http_get_text(f"https://ipinfo.io/{urllib.parse.quote(clean_ip, safe='')}/json", timeout=timeout)
     if raw:
         try:
             data = json.loads(raw)
@@ -339,7 +390,7 @@ def lookup_ip_geo(ip_str: str, timeout: float = 5.0) -> Dict[str, Any]:
             isp_str = format_isp(asn, asn_cn, org)
             summary = " / ".join(p for p in [loc_str, isp_str] if p) or "公网 IP"
             res = {
-                "ip": ip_str,
+                "ip": clean_ip,
                 "type": "public",
                 "country": data.get("country", ""),
                 "region": data.get("region", ""),
@@ -349,13 +400,13 @@ def lookup_ip_geo(ip_str: str, timeout: float = 5.0) -> Dict[str, Any]:
                 "asn_cn": asn_cn,
                 "summary": summary,
             }
-            _IP_GEO_CACHE[ip_str] = res
+            _IP_GEO_CACHE[clean_ip] = res
             return res
         except Exception:
             pass
 
-    res = {"ip": ip_str, "type": "public", "summary": f"公网 IP (归属查询失败: {err or 'unknown'})"}
-    _IP_GEO_CACHE[ip_str] = res
+    res = {"ip": clean_ip, "type": "public", "summary": f"公网 IP (归属查询失败: {err or 'unknown'})"}
+    _IP_GEO_CACHE[clean_ip] = res
     return res
 
 
@@ -664,7 +715,28 @@ def parse_dns_config() -> Dict[str, Any]:
 
 
 def mask_proxy_url(val: str) -> str:
-    return re.sub(r"(://[^:/\s]+:)[^@\s]+(@)", r"\1***\2", val)
+    """Mask userinfo passwords and redact query/fragment tokens in proxy or PAC URLs."""
+    text = (val or "").strip()
+    if not text:
+        return ""
+    masked = re.sub(r"(://[^:/\s]+:)[^@\s]+(@)", r"\1***\2", text)
+    parsed = urllib.parse.urlsplit(masked)
+    if parsed.scheme and parsed.netloc:
+        netloc = parsed.netloc
+        if "@" in netloc:
+            userinfo, hostport = netloc.rsplit("@", 1)
+            if ":" in userinfo:
+                user = userinfo.split(":", 1)[0]
+                netloc = f"{user}:***@{hostport}"
+            else:
+                netloc = f"***@{hostport}"
+        query = "***" if parsed.query else ""
+        fragment = "***" if parsed.fragment else ""
+        return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment))
+    # Fallback for schemeless strings containing query/fragment parameters
+    masked = re.sub(r"(\?)[^#\s]+", r"\1***", masked)
+    masked = re.sub(r"(#)\S+", r"\1***", masked)
+    return masked
 
 
 def parse_system_proxy() -> Dict[str, Any]:
@@ -747,8 +819,11 @@ def parse_etc_hosts() -> List[Dict[str, Any]]:
 
 
 def route_get_ip(ip_str: str) -> Dict[str, str]:
-    rc, out, _ = run_cmd(["route", "-n", "get", ip_str], timeout=3.0)
-    res = {"target": ip_str, "interface": "", "gateway": "", "destination": ""}
+    clean_ip = normalize_ip_address(ip_str, allow_zone=False)
+    if clean_ip is None:
+        return {"target": ip_str, "interface": "", "gateway": "", "destination": ""}
+    rc, out, _ = run_cmd(["route", "-n", "get", clean_ip], timeout=3.0)
+    res = {"target": clean_ip, "interface": "", "gateway": "", "destination": ""}
     if rc == 0:
         for line in out.splitlines():
             for key in ("interface", "gateway", "destination"):
@@ -794,6 +869,7 @@ def detect_network_processes() -> Dict[str, List[Dict[str, Any]]]:
             continue
         seen.add(key)
 
+        executable = os.path.basename(args.split(None, 1)[0]) if args.strip() else ""
         item = {
             "pid": pid,
             "ppid": ppid,
@@ -801,7 +877,7 @@ def detect_network_processes() -> Dict[str, List[Dict[str, Any]]]:
             "kernel": matched_kernel,
             "role": matched_role,
             "app": app_name,
-            "cmd": args[:140],
+            "executable": executable,
         }
         if matched_role in ("proxy_tun", "vpn_tun"):
             tun_procs.append(item)
@@ -979,15 +1055,84 @@ def collect_local_env(include_egress: bool = True, fast_egress: bool = False) ->
     }
 
 
+def redact_local_env(env: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a deep copy of local_env with personal/local network identifiers redacted for sharing."""
+    out = json.loads(json.dumps(env))
+    lan = out.get("lan") or {}
+    if lan.get("ip"):
+        lan["ip"] = "<redacted-lan-ip>"
+    if lan.get("cidr"):
+        lan["cidr"] = "<redacted-lan-cidr>"
+    if lan.get("ipv6"):
+        lan["ipv6"] = "<redacted-lan-ipv6>"
+    if lan.get("ipv6_scoped"):
+        lan["ipv6_scoped"] = "<redacted-lan-ipv6>"
+    if lan.get("gateway"):
+        lan["gateway"] = "<redacted-gateway>"
+    if lan.get("mac"):
+        lan["mac"] = "<redacted-mac>"
+
+    dns = out.get("dns") or {}
+    for resolver in [dns.get("primary")] + list(dns.get("resolvers") or []):
+        if not isinstance(resolver, dict):
+            continue
+        if resolver.get("nameservers"):
+            resolver["nameservers"] = ["<redacted-dns>" for _ in resolver["nameservers"]]
+        if resolver.get("search_domains"):
+            resolver["search_domains"] = ["<redacted-domain>" for _ in resolver["search_domains"]]
+        if resolver.get("domain"):
+            resolver["domain"] = "<redacted-domain>"
+
+    proxy = out.get("proxy") or {}
+    if proxy.get("pac_url"):
+        proxy["pac_url"] = "<redacted-pac-url>"
+    if proxy.get("exceptions"):
+        proxy["exceptions"] = ["<redacted>"]
+    if isinstance(proxy.get("env_proxies"), dict):
+        proxy["env_proxies"] = {k: "<redacted-proxy>" for k in proxy["env_proxies"]}
+
+    hosts = out.get("hosts_custom") or []
+    if hosts:
+        out["hosts_custom"] = [{"ip": "<redacted-ip>", "host": f"<redacted-host-{i + 1}>"} for i in range(len(hosts))]
+
+    for tun in out.get("tuns") or []:
+        if tun.get("owner_summary"):
+            tun["owner_summary"] = re.sub(r"PID\s+\d+\s*/\s*\S+", "PID <redacted> / <redacted-user>", tun["owner_summary"])
+        for cand in tun.get("owner_candidates") or []:
+            if cand.get("user"):
+                cand["user"] = "<redacted-user>"
+            if cand.get("pid"):
+                cand["pid"] = "<redacted>"
+            if cand.get("ppid"):
+                cand["ppid"] = "<redacted>"
+
+    egress = out.get("egress")
+    if isinstance(egress, dict):
+        for grp in ("domestic", "global"):
+            if isinstance(egress.get(grp), dict) and egress[grp].get("ip"):
+                egress[grp]["ip"] = f"<redacted-{grp}-ip>"
+        if egress.get("domestic_ips"):
+            egress["domestic_ips"] = ["<redacted-domestic-ip>" for _ in egress["domestic_ips"]]
+        if egress.get("global_ips"):
+            egress["global_ips"] = ["<redacted-global-ip>" for _ in egress["global_ips"]]
+        for src in egress.get("sources") or []:
+            if src.get("ip"):
+                src["ip"] = f"<redacted-{src.get('group', 'public')}-ip>"
+
+    return out
+
+
 # ---------------------------------------------------------------------------
 # DNS / DoH / CDN / TLS helpers for trace-domain
 # ---------------------------------------------------------------------------
 
 def query_doh(domain: str, provider: str = "alidns", timeout: float = 5.0) -> Dict[str, Any]:
+    if not is_safe_hostname(domain):
+        return {"ok": False, "provider": provider, "error": "invalid hostname", "cnames": [], "ips": []}
     if provider == "alidns":
-        url = f"https://dns.alidns.com/resolve?name={urllib.parse.quote(domain)}&type=A"
+        url = f"https://dns.alidns.com/resolve?name={urllib.parse.quote(domain, safe='')}&type=A"
     else:
-        url = f"https://dns.google/resolve?name={urllib.parse.quote(domain)}&type=A"
+        url = f"https://dns.google/resolve?name={urllib.parse.quote(domain, safe='')}&type=A"
 
     raw, err = http_get_text(url, timeout=timeout)
     if not raw:
@@ -1016,6 +1161,15 @@ def query_doh(domain: str, provider: str = "alidns", timeout: float = 5.0) -> Di
 
 
 def query_local_dns(domain: str) -> Dict[str, Any]:
+    if not is_safe_hostname(domain):
+        return {
+            "sys_ips": [],
+            "dig_ips": [],
+            "effective_ips": [],
+            "cnames": [],
+            "is_authoritative": False,
+            "dns_server": "",
+        }
     rc_ds, out_ds, _ = run_cmd(["dscacheutil", "-q", "host", "-a", "name", domain], timeout=5.0)
     sys_ips: List[str] = []
     if rc_ds == 0:
@@ -1024,7 +1178,7 @@ def query_local_dns(domain: str) -> Dict[str, Any]:
             if m:
                 sys_ips.append(m.group(1))
 
-    rc_dig, out_dig, _ = run_cmd(["dig", domain, "+noall", "+answer", "+comments", "+stats"], timeout=5.0)
+    rc_dig, out_dig, _ = run_cmd(["dig", "+noall", "+answer", "+comments", "+stats", "--", domain], timeout=5.0)
     dig_ips: List[str] = []
     dig_cnames: List[str] = []
     is_authoritative = False
@@ -1160,7 +1314,10 @@ def fingerprint_cdn_and_origin(headers: Dict[str, str], public_cnames: List[str]
 
 
 def inspect_tls_cert(sni_host: str, connect_ip: str, port: int = 443, timeout: float = 6.0) -> Dict[str, Any]:
-    target = f"{connect_ip}:{port}"
+    clean_ip = normalize_ip_address(connect_ip, allow_zone=False)
+    if not is_safe_hostname(sni_host) or clean_ip is None or not (1 <= int(port) <= 65535):
+        return {"ok": False, "error": "invalid TLS target"}
+    target = f"[{clean_ip}]:{port}" if ":" in clean_ip else f"{clean_ip}:{port}"
     rc, out, err = run_cmd(
         ["openssl", "s_client", "-servername", sni_host, "-connect", target],
         timeout=timeout,

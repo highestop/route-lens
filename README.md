@@ -55,6 +55,14 @@ open 'dist/RouteLens.app'
 
 `scripts/build-app.sh` bundles `tools/` into `dist/RouteLens.app/Contents/Resources/tools/` so the packaged app runs self-contained from `/Applications/RouteLens.app`. Local builds are signed ad hoc without Apple notarization.
 
+## Privacy and external endpoints
+
+RouteLens runs locally and stores no telemetry or remote logs. To perform live diagnostics, it contacts the following third-party endpoints when requested:
+
+- **Public egress checks (`net-env` / App Tab 1)**: `https://myip.ipip.net/json`, `https://pubstatic.b0.upaiyun.com/?_upnode`, `https://ipinfo.io/json`, `https://ipwho.is/`, `https://api.ipify.org?format=json`, and `https://free.freeipapi.com/api/v1/json/`.
+- **Domain path dissector (`trace-domain` / App Tab 2)**: queries AliDNS (`https://dns.alidns.com/resolve`) and Google DoH (`https://dns.google/resolve`) for target hostnames, and `https://ipinfo.io/<ip>/json` for public IP geolocation. When inspecting private or corporate hostnames, pass `--no-doh` to skip external DoH lookups so internal names are not sent outside your network.
+- **Sharing diagnostic reports**: proxy credentials and PAC URL query/fragment tokens are masked automatically, and raw proxy process arguments are omitted. Pass `--redact` to `net-env` or `trace-domain` before pasting output into issues or documents.
+
 ## Documentation
 
 - [Product specification](docs/product/spec.md)

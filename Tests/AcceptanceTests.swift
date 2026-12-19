@@ -450,3 +450,12 @@ func domainTraceIndependentFlow() async throws {
     #expect(model.selectedTraceTarget == "example.com")
     #expect(model.traceError == nil)
 }
+
+@Test("ToolRunner places -- separator before user targets")
+func toolRunnerArgumentSeparation() {
+    let normal = ToolRunner.buildDomainTraceArguments(targets: ["example.com", "-h", "--no-doh"], skipTrace: false)
+    #expect(normal == ["--json", "--", "example.com", "-h", "--no-doh"])
+
+    let skipped = ToolRunner.buildDomainTraceArguments(targets: ["-v"], skipTrace: true)
+    #expect(skipped == ["--json", "--no-trace", "--", "-v"])
+}

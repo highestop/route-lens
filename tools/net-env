@@ -15,6 +15,7 @@ from net_common import (
     Style,
     classify_ip,
     collect_local_env,
+    redact_local_env,
 )
 
 
@@ -241,10 +242,13 @@ def main() -> int:
     parser.add_argument("--markdown", action="store_true", help="以 Markdown 摘要格式输出")
     parser.add_argument("--fast", action="store_true", help="快速模式：公网出口仅探测主国内源与主海外源（IPIP.net + ipinfo.io）")
     parser.add_argument("--no-egress", action="store_true", help="跳过公网出口 IP 探测（离线快速模式）")
+    parser.add_argument("--redact", action="store_true", help="脱敏输出中的局域网 IP、MAC、DNS、/etc/hosts、PAC URL、用户名与公网出口 IP")
     parser.add_argument("--no-color", action="store_true", help="关闭终端彩色输出")
     args = parser.parse_args()
 
     env = collect_local_env(include_egress=not args.no_egress, fast_egress=args.fast)
+    if args.redact:
+        env = redact_local_env(env)
 
     if args.json:
         print(json.dumps(env, ensure_ascii=False, indent=2))
