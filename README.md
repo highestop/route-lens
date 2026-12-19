@@ -27,13 +27,13 @@ RouteLens brings those diagnostics together into one native menu bar panel and t
 
 ## What you get
 
-### 1. Local Network & Public Egress (`App Tab 1` · `net-env`)
+### 1. Local Network & Public Egress
 
 - **Multi-source public egress**: Concurrently probes 6 independent IPv4 sources across domestic (`IPIP.net`, `Upai`) and global (`ipinfo.io`, `ipwho.is`, `ipify IPv4`, `FreeIPAPI`) perspectives, automatically classifying unified vs split-routing exits with region and ISP/ASN details.
 - **TUN, proxy & route policy**: Detects active `utun*` virtual interfaces, owning apps and proxy/VPN kernels (`mihomo`, `Clash`, `sing-box`, `Surge`, `Tailscale`, `WireGuard`, etc.), public vs RFC 1918 route takeover, system/environment proxies, and custom `/etc/hosts` entries.
 - **LAN & DNS**: Surfaces active physical interface, LAN IPv4/IPv6, CIDR, default gateway, system DNS servers, and search domains.
 
-### 2. Domain Path Dissector (`App Tab 2` · `trace-domain`)
+### 2. Domain Path Dissector
 
 Trace one or more domains or URLs in parallel and inspect an end-to-end pipeline across 8 dimensions:
 
