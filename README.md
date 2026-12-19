@@ -13,11 +13,16 @@
   <a href="#get-started"><strong>Get started</strong></a> ·
   <a href="#standalone-cli">Standalone CLI</a> ·
   <a href="#privacy-and-external-endpoints">Privacy</a><br>
-  macOS 14 or later · Native SwiftUI &amp; AppKit + Python CLI · Zero third-party dependencies
+  macOS 14 or later · English and Simplified Chinese · Zero third-party dependencies
 </p>
 
 > [!NOTE]
 > **No signed download yet.** Binary releases are on hold until builds are signed with an Apple Developer ID and notarized. Until then, [build the app from source](#build-from-source) or use the [standalone CLI](#standalone-cli).
+
+<p align="center">
+  <a href="docs/images/local-network.png"><img src="docs/images/local-network.png" width="48%" alt="RouteLens Local Network tab showing split public egress IPs, active Fake-IP TUN routing policy, LAN IPv4/IPv6, gateway, DNS, and custom hosts using synthetic data"></a>
+  <a href="docs/images/domain-trace.png"><img src="docs/images/domain-trace.png" width="48%" alt="RouteLens Domain Trace tab showing a 4-stage visual pipeline and 8-dimension path breakdown for cdn.example.com using synthetic data"></a>
+</p>
 
 ## Why RouteLens
 
@@ -49,6 +54,15 @@ Trace one or more domains or URLs in parallel and inspect an end-to-end pipeline
 | TLS certificate | Certificate issuer and L4 SNI passthrough vs enterprise MITM check |
 
 Export multi-domain comparisons as Markdown tables or Mermaid flowcharts in one click (or via `--markdown --mermaid`).
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘1` / `⌘2` | Switch between **Local Network** and **Domain Trace** |
+| `⌘R` | Refresh local network diagnostics and current domain trace |
+| `⌘F` | Focus the domain search field |
+| `⌘Q` | Quit RouteLens |
 
 ## Get started
 
@@ -91,8 +105,8 @@ See [CLI tools](tools/README.md) for all flags and uninstall instructions.
 
 RouteLens runs locally and stores no telemetry or remote logs. To perform live diagnostics, it contacts the following third-party endpoints when requested:
 
-- **Public egress checks (`net-env` / App Tab 1)**: `https://myip.ipip.net/json`, `https://pubstatic.b0.upaiyun.com/?_upnode`, `https://ipinfo.io/json`, `https://ipwho.is/`, `https://api.ipify.org?format=json`, and `https://free.freeipapi.com/api/v1/json/`.
-- **Domain path dissector (`trace-domain` / App Tab 2)**: queries AliDNS (`https://dns.alidns.com/resolve`) and Google DoH (`https://dns.google/resolve`) for target hostnames, and `https://ipinfo.io/<ip>/json` for public IP geolocation. When inspecting private or corporate hostnames, pass `--no-doh` to skip external DoH lookups so internal names are not sent outside your network.
+- **Public egress checks (`net-env` / Local Network)**: `https://myip.ipip.net/json`, `https://pubstatic.b0.upaiyun.com/?_upnode`, `https://ipinfo.io/json`, `https://ipwho.is/`, `https://api.ipify.org?format=json`, and `https://free.freeipapi.com/api/v1/json/`.
+- **Domain path dissector (`trace-domain` / Domain Trace)**: queries AliDNS (`https://dns.alidns.com/resolve`) and Google DoH (`https://dns.google/resolve`) for target hostnames, and `https://ipinfo.io/<ip>/json` for public IP geolocation. When inspecting private or corporate hostnames, pass `--no-doh` to skip external DoH lookups so internal names are not sent outside your network.
 - **Sharing diagnostic reports**: proxy credentials and PAC URL query/fragment tokens are masked automatically, and raw proxy process arguments are omitted. Pass `--redact` to `net-env` or `trace-domain` before pasting output into issues or documents.
 
 ## Documentation
