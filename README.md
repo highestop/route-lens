@@ -20,8 +20,7 @@
 > **No signed download yet.** Binary releases are on hold until builds are signed with an Apple Developer ID and notarized. Until then, [build the app from source](#build-from-source) or use the [standalone CLI](#standalone-cli).
 
 <p align="center">
-  <a href="docs/images/local-network.png"><img src="docs/images/local-network.png" width="48%" alt="RouteLens Local Network tab showing split public egress IPs, active Fake-IP TUN routing policy, LAN IPv4/IPv6, gateway, DNS, and custom hosts using synthetic data"></a>
-  <a href="docs/images/domain-trace.png"><img src="docs/images/domain-trace.png" width="48%" alt="RouteLens Domain Trace tab showing a 4-stage visual pipeline and 8-dimension path breakdown for cdn.example.com using synthetic data"></a>
+  <a href="docs/images/local-network.png"><img src="docs/images/local-network.png" width="560" alt="RouteLens Local Network tab showing split public egress IPs, active Fake-IP TUN routing policy, LAN IPv4/IPv6, gateway, DNS, and custom hosts using synthetic data"></a>
 </p>
 
 ## Why RouteLens
@@ -41,6 +40,10 @@ RouteLens brings those diagnostics together into one native menu bar panel and t
 ### 2. Domain Path Dissector
 
 Trace one or more domains or URLs in parallel and inspect an end-to-end pipeline across 8 dimensions:
+
+<p align="center">
+  <a href="docs/images/domain-trace.png"><img src="docs/images/domain-trace.png" width="560" alt="RouteLens Domain Trace tab showing a 4-stage visual pipeline and 8-dimension path breakdown for cdn.example.com using synthetic data"></a>
+</p>
 
 | Dimension | What RouteLens checks |
 | --- | --- |
