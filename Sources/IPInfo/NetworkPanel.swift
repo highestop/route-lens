@@ -83,12 +83,12 @@ struct NetworkPanel: View {
             if isBusy {
                 ProgressView()
                     .controlSize(.small)
-                    .accessibilityLabel("正在刷新")
+                    .accessibilityLabel(L10n.t("Refreshing"))
             }
 
             HIGGlassToolbarGroup(spacing: 6) {
                 HeaderIconButton(
-                    title: "刷新本机网络与域名拆解",
+                    title: L10n.t("Refresh local network and domain trace"),
                     symbol: "arrow.clockwise",
                     shortcut: "r",
                     action: model.refreshAll
@@ -96,7 +96,7 @@ struct NetworkPanel: View {
                 .disabled(isBusy)
 
                 HeaderIconButton(
-                    title: "退出 RouteLens",
+                    title: L10n.t("Quit RouteLens"),
                     symbol: "power",
                     shortcut: "q"
                 ) {
@@ -112,7 +112,7 @@ struct NetworkPanel: View {
 
     /// Native macOS 27 segmented control with Liquid Glass thumb, keyboard arrows, and AXRadioGroup semantics.
     private var tabBar: some View {
-        Picker("功能视图", selection: $model.activeTab) {
+        Picker(L10n.t("View"), selection: $model.activeTab) {
             ForEach(AppTab.allCases, id: \.self) { tab in
                 Label(tab.title, systemImage: tab.symbol)
                     .tag(tab)

@@ -56,38 +56,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         // 1. App Menu
         let appMenu = NSMenu(title: "RouteLens")
-        let about = appMenu.addItem(withTitle: "关于 RouteLens", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let about = appMenu.addItem(withTitle: L10n.t("About RouteLens"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         about.target = NSApp
         appMenu.addItem(.separator())
 
-        let refresh = appMenu.addItem(withTitle: "刷新全部", action: #selector(refreshNetwork), keyEquivalent: "r")
+        let refresh = appMenu.addItem(withTitle: L10n.t("Refresh All"), action: #selector(refreshNetwork), keyEquivalent: "r")
         refresh.target = self
-        let tab1 = appMenu.addItem(withTitle: "本机网络", action: #selector(selectLocalTab), keyEquivalent: "1")
+        let tab1 = appMenu.addItem(withTitle: L10n.t("Local Network"), action: #selector(selectLocalTab), keyEquivalent: "1")
         tab1.target = self
-        let tab2 = appMenu.addItem(withTitle: "域名拆解", action: #selector(selectTraceTab), keyEquivalent: "2")
+        let tab2 = appMenu.addItem(withTitle: L10n.t("Domain Trace"), action: #selector(selectTraceTab), keyEquivalent: "2")
         tab2.target = self
-        let find = appMenu.addItem(withTitle: "聚焦域名搜索", action: #selector(focusDomainSearch), keyEquivalent: "f")
+        let find = appMenu.addItem(withTitle: L10n.t("Focus Domain Search"), action: #selector(focusDomainSearch), keyEquivalent: "f")
         find.target = self
         appMenu.addItem(.separator())
 
-        let quit = appMenu.addItem(withTitle: "退出 RouteLens", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = appMenu.addItem(withTitle: L10n.t("Quit RouteLens"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
 
         let appItem = mainMenu.addItem(withTitle: "RouteLens", action: nil, keyEquivalent: "")
         appItem.submenu = appMenu
 
         // 2. Standard Edit Menu (required for responder-chain copy/paste/select-all/undo in NSSearchField)
-        let editMenu = NSMenu(title: "编辑")
-        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        let editMenu = NSMenu(title: L10n.t("Edit"))
+        editMenu.addItem(withTitle: L10n.t("Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: L10n.t("Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: L10n.t("Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: L10n.t("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: L10n.t("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: L10n.t("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
-        let editItem = mainMenu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "")
+        let editItem = mainMenu.addItem(withTitle: L10n.t("Edit"), action: nil, keyEquivalent: "")
         editItem.submenu = editMenu
 
         return mainMenu
@@ -149,14 +149,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func updateStatusDescription() {
         if let summary = model.exitSummary {
             if summary.isSplit, let d = summary.domesticIP, let g = summary.globalIP {
-                status.button?.toolTip = "RouteLens · 国内 \(d) / 代理 \(g)"
+                status.button?.toolTip = L10n.f("RouteLens · Direct %@ / Proxy %@", d, g)
             } else if let ip = summary.domesticIP ?? summary.globalIP {
-                status.button?.toolTip = "RouteLens · 公网出口 \(ip)"
+                status.button?.toolTip = L10n.f("RouteLens · Public Exit %@", ip)
             } else {
                 status.button?.toolTip = "RouteLens"
             }
         } else {
-            status.button?.toolTip = "RouteLens · 本机网络与域名链路透视"
+            status.button?.toolTip = L10n.t("RouteLens · Local Network & Domain Path Diagnostics")
         }
     }
 

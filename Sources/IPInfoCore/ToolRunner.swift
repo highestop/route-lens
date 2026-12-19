@@ -8,11 +8,11 @@ public enum ToolRunnerError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case let .toolNotFound(name):
-            return "未找到内置脚本工具：\(name)"
+            return L10n.f("Built-in tool script not found: %@", name)
         case let .executionFailed(msg):
-            return msg.isEmpty ? "脚本执行失败" : msg
+            return msg.isEmpty ? L10n.t("Tool execution failed") : msg
         case let .decodeFailed(msg):
-            return "解析工具输出失败：\(msg)"
+            return L10n.f("Failed to decode tool output: %@", msg)
         }
     }
 }

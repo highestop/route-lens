@@ -12,6 +12,12 @@ cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon/RouteLens.icns "$app/Contents/Resources/RouteLens.icns"
 cp Resources/AppIcon/MenuBar/RouteLensStatus.imageset/status.png "$app/Contents/Resources/RouteLensStatusTemplate.png"
 cp Resources/AppIcon/MenuBar/RouteLensStatus.imageset/status@2x.png "$app/Contents/Resources/RouteLensStatusTemplate@2x.png"
+for localization in Resources/*.lproj; do
+  cp -R "$localization" "$app/Contents/Resources/"
+  for strings in "$app/Contents/Resources/$(basename "$localization")"/*.strings; do
+    plutil -lint -s "$strings"
+  done
+done
 cp tools/net_common.py "$app/Contents/Resources/tools/net_common.py"
 cp tools/net-env "$app/Contents/Resources/tools/net-env"
 cp tools/trace-domain "$app/Contents/Resources/tools/trace-domain"

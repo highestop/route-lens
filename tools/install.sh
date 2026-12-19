@@ -91,9 +91,14 @@ RC_FILE="$(detect_rc_file)"
 if [[ "$ACTION" == "uninstall" ]]; then
     for tool in net-env trace-domain; do
         target="${BIN_DIR}/${tool}"
-        if [[ -L "$target" || -f "$target" ]]; then
-            rm -f "$target"
-            echo "Removed ${target/#$HOME/~}"
+        if [[ -L "$target" ]]; then
+            link_dest="$(readlink "$target" || true)"
+            if [[ "$link_dest" == "${SCRIPT_DIR}/${tool}" ]]; then
+                rm -f "$target"
+                echo "Removed ${target/#$HOME/~}"
+            else
+                echo "Skipped ${target/#$HOME/~} (points to ${link_dest}, not RouteLens)"
+            fi
         fi
     done
     remove_path_block "$RC_FILE"
@@ -120,10 +125,11 @@ esac
 if [[ "$PATH_NEEDED" -eq 1 ]]; then
     touch "$RC_FILE"
     if ! grep -qF "$MARKER_BEGIN" "$RC_FILE"; then
+        quoted_bin_dir="$(printf '%q' "$BIN_DIR")"
         {
             echo ""
             echo "$MARKER_BEGIN"
-            echo "export PATH=\"${BIN_DIR}:\$PATH\""
+            echo "export PATH=${quoted_bin_dir}:\"\$PATH\""
             echo "$MARKER_END"
         } >> "$RC_FILE"
         echo "Added ${BIN_DIR/#$HOME/~} to PATH in ${RC_FILE/#$HOME/~}"

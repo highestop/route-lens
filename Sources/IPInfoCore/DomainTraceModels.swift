@@ -95,14 +95,14 @@ public struct DomainTraceItem: Codable, Equatable, Identifiable, Sendable {
 
     public var breakdownRows: [(label: String, value: String)] {
         [
-            ("真实公网 DNS（DoH）", publicDNS),
-            ("本机实际 DNS 结果", localDNS),
-            ("是否经过本机 Proxy/TUN", proxyTUN),
-            ("经过的内网/公网跳点", routeHops),
-            ("公网出口位置与运营商", egress),
-            ("实测延迟与状态", latency),
-            ("CDN 加速与源站", cdnOrigin),
-            ("TLS 证书与透传判断", tls),
+            (L10n.t("Public DNS (DoH)"), publicDNS),
+            (L10n.t("Local DNS"), localDNS),
+            (L10n.t("Proxy / TUN"), proxyTUN),
+            (L10n.t("Route Hops"), routeHops),
+            (L10n.t("Public Egress"), egress),
+            (L10n.t("Latency & Status"), latency),
+            (L10n.t("CDN & Origin"), cdnOrigin),
+            (L10n.t("TLS & Passthrough"), tls),
         ]
     }
 }
